@@ -2,9 +2,9 @@ import { useEffect, useMemo, useState } from "react";
 import { PLATFORMS, SLOTS_PER_PLATFORM } from "./accountSlots";
 import type { Platform } from "./types";
 import {
-  adminDeleteUser, adminSetStatus, adminUsers, countVisit, currentUser,
-  deleteAccount, login, logout, myAccounts, register, saveAccount,
-  type HubAccount, type HubUser,
+  adminDeleteUser, adminSetStatus, adminUsers, countVisit,
+  deleteAccount, login, logout, register, saveAccount, subscribeAuth,
+  watchAccounts, type AdminRow, type HubAccount, type HubUser,
 } from "./store";
 import "./app.css";
 
@@ -25,17 +25,20 @@ function accountUrl(a: HubAccount): string {
 }
 
 export default function App() {
-  const [user, setUser] = useState<HubUser | null>(() => currentUser());
+  const [user, setUser] = useState<HubUser | null>(null);
+  const [authReady, setAuthReady] = useState(false);
   const [visits, setVisits] = useState(0);
   const [open, setOpen] = useState<Platform | null>(null);
   const [accounts, setAccounts] = useState<HubAccount[]>([]);
   const [showAdmin, setShowAdmin] = useState(false);
   const [toast, setToast] = useState("");
 
-  useEffect(() => { setVisits(countVisit()); }, []);
-  useEffect(() => { if (user) setAccounts(myAccounts(user.id)); }, [user]);
-
-  const refresh = () => { if (user) setAccounts(myAccounts(user.id)); };
+  useEffect(() => { countVisit().then(setVisits).catch(() => {}); }, []);
+  useEffect(() => subscribeAuth((u) => { setUser(u); setAuthReady(true); }), []);
+  useEffect(() => {
+    if (!user) { setAccounts([]); return; }
+    return watchAccounts(user.id, setAccounts);
+  }, [user]);
   const flash = (msg: string) => { setToast(msg); setTimeout(() => setToast(""), 2600); };
 
   const filled = useMemo(() => {
@@ -44,7 +47,20 @@ export default function App() {
     return m;
   }, [accounts]);
 
+  if (!authReady) return (
+    <main className="shell" dir="rtl">
+      <header className="topbar"><h1>SHAHINO SOCIAL HUB</h1><span className="chip">شغال ✅</span></header>
+      <p className="hint top-hint">لحظة، بنجهز حسابك…</p>
+    </main>
+  );
   if (!user) return <AuthScreen visits={visits} onDone={setUser} />;
+  if (user.status === "suspended") return (
+    <main className="shell" dir="rtl">
+      <header className="topbar"><h1>SHAHINO SOCIAL HUB</h1></header>
+      <p className="hint top-hint">الحساب موقوف، تواصل مع الإدارة.</p>
+      <button type="button" className="primary" onClick={() => { logout(); setUser(null); }}>تسجيل خروج</button>
+    </main>
+  );
 
   return (
     <main className="shell" dir="rtl">
@@ -70,8 +86,8 @@ export default function App() {
       {showAdmin && user.role === "admin" && <AdminPanel me={user} flash={flash} />}
 
       <p className="hint top-hint">
-        دوس على أي منصة وضيف حساباتك — الحساب بيتفعّل فورًا أول ما تدوس حفظ.
-        بياناتك محفوظة على جهازك دلوقتي، والمزامنة السحابية بتتفعّل بعد ربط Firebase.
+        دوس على أي منصة وضيف حساباتك — الحساب بيتفعّل فورًا أول ما تدوس حفظ،
+        وبياناتك محفوظة سحابيًا وتفتحها من أي جهاز.
       </p>
 
       <section className="grid" aria-label="المنصات">
@@ -98,12 +114,11 @@ export default function App() {
         <PlatformPanel
           platform={open}
           accounts={accounts.filter((a) => a.platform === open)}
-          onSave={(slot, name, link) => {
-            saveAccount(user.id, open, slot, name, link);
-            refresh();
+          onSave={async (slot, name, link) => {
+            await saveAccount(user.id, open, slot, name, link);
             flash("اتفعّل الحساب ✅");
           }}
-          onDelete={(id) => { deleteAccount(user.id, id); refresh(); flash("اتحذف الحساب"); }}
+          onDelete={async (id) => { await deleteAccount(user.id, id); flash("اتحذف الحساب"); }}
         />
       )}
 
@@ -167,7 +182,7 @@ function AuthScreen({ visits, onDone }: { visits: number; onDone: (u: HubUser) =
           onClick={() => { setMode(mode === "register" ? "login" : "register"); setError(""); }}>
           {mode === "register" ? "عندي حساب، أسجّل دخول" : "معنديش حساب، أنشئ حساب"}
         </button>
-        <p className="hint">أول حساب بيتعمل على الجهاز بيبقى المدير الرئيسي للمنصة.</p>
+        <p className="hint">حسابك وبياناتك محفوظة سحابيًا، وتقدر تدخل من أي جهاز.</p>
       </form>
       <p className="visits">👁 عدد الزوار: {visits}</p>
     </main>
@@ -177,8 +192,8 @@ function AuthScreen({ visits, onDone }: { visits: number; onDone: (u: HubUser) =
 function PlatformPanel({ platform, accounts, onSave, onDelete }: {
   platform: Platform;
   accounts: HubAccount[];
-  onSave: (slot: number, name: string, link: string) => void;
-  onDelete: (id: string) => void;
+  onSave: (slot: number, name: string, link: string) => Promise<void>;
+  onDelete: (id: string) => Promise<void>;
 }) {
   const [editing, setEditing] = useState<number | null>(null);
   const [name, setName] = useState("");
@@ -190,10 +205,13 @@ function PlatformPanel({ platform, accounts, onSave, onDelete }: {
     setEditing(slot); setName(a?.name ?? ""); setLink(a?.link ?? ""); setError("");
   };
 
-  const save = () => {
-    if (editing == null) return;
-    try { onSave(editing, name, link); setEditing(null); }
+  const [saving, setSaving] = useState(false);
+  const save = async () => {
+    if (editing == null || saving) return;
+    setSaving(true); setError("");
+    try { await onSave(editing, name, link); setEditing(null); }
     catch (err) { setError(err instanceof Error ? err.message : "حصلت مشكلة"); }
+    finally { setSaving(false); }
   };
 
   return (
@@ -211,8 +229,8 @@ function PlatformPanel({ platform, accounts, onSave, onDelete }: {
                   placeholder="الرابط أو اسم المستخدم" dir="ltr" />
                 {error && <p className="error">{error}</p>}
                 <div className="row-btns">
-                  <button type="button" className="primary grow" onClick={save}>
-                    حفظ وتفعيل فورًا ✅
+                  <button type="button" className="primary grow" onClick={save} disabled={saving}>
+                    {saving ? "بيتحفظ…" : "حفظ وتفعيل فورًا ✅"}
                   </button>
                   <button type="button" className="mini" onClick={() => setEditing(null)}>إلغاء</button>
                 </div>
@@ -230,7 +248,7 @@ function PlatformPanel({ platform, accounts, onSave, onDelete }: {
                 <a className="mini open" href={accountUrl(a)} target="_blank" rel="noreferrer">فتح</a>
                 <button type="button" className="mini" onClick={() => startEdit(slot, a)}>تعديل</button>
                 <button type="button" className="mini danger"
-                  onClick={() => { if (confirm(`حذف حساب «${a.name}»؟`)) onDelete(a.id); }}>
+                  onClick={() => { if (confirm(`حذف حساب «${a.name}»؟`)) onDelete(a.id).catch(() => {}); }}>
                   حذف
                 </button>
               </span>
@@ -255,12 +273,16 @@ function PlatformPanel({ platform, accounts, onSave, onDelete }: {
 }
 
 function AdminPanel({ me, flash }: { me: HubUser; flash: (m: string) => void }) {
-  const [, setTick] = useState(0);
-  const rows = adminUsers();
-  const bump = () => setTick((t) => t + 1);
+  const [rows, setRows] = useState<AdminRow[]>([]);
+  const [loading, setLoading] = useState(true);
+  const bump = () => {
+    adminUsers().then((r) => { setRows(r); setLoading(false); }).catch(() => setLoading(false));
+  };
+  useEffect(bump, []);
   return (
     <section className="panel" aria-label="لوحة المدير الرئيسي">
       <h2>لوحة المدير الرئيسي — العملاء ({rows.length})</h2>
+      {loading && <p className="hint">بيتحمّل العملاء…</p>}
       <div className="slots">
         {rows.map((u) => (
           <div className="slot filled" key={u.id}>
@@ -271,13 +293,13 @@ function AdminPanel({ me, flash }: { me: HubUser; flash: (m: string) => void }) 
             </span>
             {u.id !== me.id && (
               <span className="row-btns">
-                <button type="button" className="mini" onClick={() => {
-                  adminSetStatus(u.id, u.status === "active" ? "suspended" : "active");
+                <button type="button" className="mini" onClick={async () => {
+                  await adminSetStatus(u.id, u.status === "active" ? "suspended" : "active").catch(() => {});
                   bump(); flash(u.status === "active" ? "اتوقف العميل" : "اتفعّل العميل ✅");
                 }}>{u.status === "active" ? "إيقاف" : "تفعيل"}</button>
-                <button type="button" className="mini danger" onClick={() => {
+                <button type="button" className="mini danger" onClick={async () => {
                   if (confirm(`حذف العميل «${u.name}» وكل حساباته؟`)) {
-                    adminDeleteUser(u.id); bump(); flash("اتحذف العميل");
+                    await adminDeleteUser(u.id).catch(() => {}); bump(); flash("اتحذف العميل");
                   }
                 }}>حذف</button>
               </span>
@@ -285,7 +307,7 @@ function AdminPanel({ me, flash }: { me: HubUser; flash: (m: string) => void }) 
           </div>
         ))}
       </div>
-      <p className="hint">العملاء وحساباتهم محفوظة على هذا الجهاز حتى ربط Firebase للمزامنة السحابية.</p>
+      <p className="hint">العملاء وحساباتهم محفوظة سحابيًا في Firebase.</p>
     </section>
   );
 }

@@ -1,5 +1,5 @@
 import { doc, getDoc } from "firebase/firestore";
-import { db } from "./firebase";
+import { ADMIN_EMAIL, db } from "./firebase";
 
 export interface SessionProfile {
   uid: string;
@@ -9,8 +9,8 @@ export interface SessionProfile {
 }
 
 /**
- * Reads the signed-in user's profile. Membership and role must be provisioned
- * by a trusted admin function; never accept clientId/role from a signup form.
+ * Reads the signed-in user's profile. Each client's workspace id is their
+ * own uid (enforced in firestore.rules); the platform admin is ADMIN_EMAIL.
  */
 export async function loadSessionProfile(uid: string): Promise<SessionProfile> {
   const snap = await getDoc(doc(db, "users", uid));
@@ -20,6 +20,6 @@ export async function loadSessionProfile(uid: string): Promise<SessionProfile> {
     uid,
     displayName: String(data.displayName ?? ""),
     clientId: data.clientId ? String(data.clientId) : null,
-    role: data.role,
+    role: String(data.email ?? "").toLowerCase() === ADMIN_EMAIL ? "platform_admin" : "client_admin",
   };
 }

@@ -18,15 +18,16 @@ Multi-tenant social-media management SaaS for Snapchat, TikTok, Instagram, Faceb
 
 ## Important integration boundaries
 ## Current working mode
-The published app works 100% on-device today: email/password registration
-(first account on a device becomes platform admin), isolated client
-workspaces, 6 platforms x 5 account slots with instant activation on save
-(add/edit/delete/open), admin panel (activate/suspend/delete clients) and a
-visitor counter — all persisted in localStorage (`src/store.ts`).
-Cloud sync activates after creating a Firebase project and filling `.env`
-from `.env.example`, then deploying the included rules. Official OAuth
-publishing per platform stays disabled until that platform's app credentials
-are approved; the app never claims otherwise.
+The published app is cloud-backed by Firebase project `shahino-social-hub`:
+email/password Authentication, an isolated Firestore workspace per client
+(`clients/{uid}`, accounts in `clients/{uid}/socialAccounts/{platform}_{slot}`),
+instant account activation on save (add/edit/delete/open), a platform-admin
+panel for the owner account (activate/suspend/delete clients) and a public
+visitor counter (`stats/visits`). Access is enforced by `firestore.rules`;
+deploy rule changes with `firebase deploy --only firestore:rules` (project
+config in `firebase.json` / `.firebaserc`). Official OAuth publishing per
+platform stays disabled until that platform's app credentials are approved;
+the app never claims otherwise.
 
 This app does not claim that social accounts are connected or that publishing is enabled.
 OAuth credentials and access tokens must be handled only by trusted server-side functions and stored in Secret Manager or another server-only secret store. Do not put access tokens in Firestore documents readable by browsers.
@@ -38,8 +39,11 @@ Each platform has its own API permissions, account-type requirements, review pro
 3. Create a Firestore database and Firebase Storage bucket.
 4. Install dependencies in the app directory and configure `.env` from `.env.example`.
 5. Deploy `firestore.rules`, `firestore.indexes.json`, and `storage.rules`.
-6. Create the first platform-admin account through a trusted Admin SDK script or secured Cloud Function, and assign the custom claim `platformAdmin: true`.
-7. Create client memberships through an admin-only server function. Never let a browser choose or elevate its own `role` or `clientId`.
+6. The platform admin is the owner account configured in `src/firebase.ts`
+   (`ADMIN_EMAIL`) and matched in `firestore.rules`; that account registers
+   normally in the app and gets the admin panel.
+7. Client workspaces are self-provisioned on signup with the workspace id
+   equal to the user's uid, enforced by `firestore.rules`.
 
 ## Suggested Firestore shape
 - `users/{uid}` — display profile and membership metadata

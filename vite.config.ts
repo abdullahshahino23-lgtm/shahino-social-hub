@@ -13,6 +13,7 @@ export default defineConfig({
           if (id.includes("node_modules/react-dom")) return "react-dom";
           if (id.includes("node_modules/scheduler")) return "scheduler";
           if (id.includes("node_modules/react")) return "react";
+          if (id.includes("node_modules/@firebase") || id.includes("node_modules/firebase")) return "firebase";
         },
       },
     },

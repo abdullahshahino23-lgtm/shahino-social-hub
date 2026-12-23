@@ -5,8 +5,10 @@ service cloud.firestore {
       return request.auth != null;
     }
 
+    // Platform owner account = platform admin.
     function isPlatformAdmin() {
-      return signedIn() && request.auth.token.platformAdmin == true;
+      return signedIn()
+        && request.auth.token.email == 'abdullah.shahino23@gmail.com';
     }
 
     function memberDoc(clientId) {
@@ -17,81 +19,107 @@ service cloud.firestore {
       return signedIn() && exists(memberDoc(clientId));
     }
 
-    function isClientAdmin(clientId) {
-      return isPlatformAdmin() ||
-        (isClientMember(clientId) &&
-         get(memberDoc(clientId)).data.role == 'client_admin');
+    // A client's workspace id is their own uid; membership docs also count.
+    function ownsClient(clientId) {
+      return isPlatformAdmin()
+        || (signedIn() && request.auth.uid == clientId)
+        || isClientMember(clientId);
     }
 
-    function ownsClient(clientId) {
-      return isPlatformAdmin() || isClientMember(clientId);
+    function clientActive(clientId) {
+      return isPlatformAdmin()
+        || get(/databases/$(database)/documents/clients/$(clientId)).data.status != 'suspended';
+    }
+
+    // Public visitor counter: read for everyone, +1 increments only.
+    match /stats/visits {
+      allow get: if true;
+      allow create: if request.resource.data.keys().hasOnly(['count'])
+        && request.resource.data.count == 1;
+      allow update: if request.resource.data.keys().hasOnly(['count'])
+        && request.resource.data.count == resource.data.count + 1;
+      allow delete: if isPlatformAdmin();
     }
 
     match /users/{uid} {
       allow read: if signedIn() && (request.auth.uid == uid || isPlatformAdmin());
-      // User profile self-updates only; role and tenant membership are server-managed.
       allow create: if signedIn() && request.auth.uid == uid
-        && !request.resource.data.keys().hasAny(['role', 'clientId', 'platformAdmin']);
-      allow update: if signedIn() && request.auth.uid == uid
-        && request.resource.data.diff(resource.data).affectedKeys()
-          .hasOnly(['displayName', 'photoURL', 'locale', 'updatedAt']);
+        && request.resource.data.clientId == uid
+        && !request.resource.data.keys().hasAny(['platformAdmin', 'role']);
+      allow update: if isPlatformAdmin()
+        || (signedIn() && request.auth.uid == uid
+            && request.resource.data.diff(resource.data).affectedKeys()
+              .hasOnly(['displayName', 'photoURL', 'locale', 'updatedAt']));
       allow delete: if isPlatformAdmin();
     }
 
     match /clients/{clientId} {
       allow read: if ownsClient(clientId);
-      allow create, delete: if isPlatformAdmin();
+      // Self-signup creates your own workspace, active immediately.
+      allow create: if signedIn() && request.auth.uid == clientId
+        && request.resource.data.ownerUid == clientId
+        && request.resource.data.status == 'active';
       allow update: if isPlatformAdmin()
-        || (isClientAdmin(clientId)
-            && request.resource.data.diff(resource.data).affectedKeys()
-              .hasOnly(['brand', 'updatedAt']));
+        || (signedIn() && request.auth.uid == clientId
+            && request.resource.data.ownerUid == resource.data.ownerUid
+            && request.resource.data.status == resource.data.status);
+      allow delete: if isPlatformAdmin();
 
       match /members/{uid} {
-        allow read: if isPlatformAdmin() || (signedIn() && request.auth.uid == uid)
-          || isClientAdmin(clientId);
-        allow write: if isPlatformAdmin();
+        allow read: if isPlatformAdmin()
+          || (signedIn() && request.auth.uid == uid)
+          || (signedIn() && request.auth.uid == clientId);
+        allow create: if signedIn() && request.auth.uid == uid
+          && clientId == uid
+          && request.resource.data.role == 'client_admin';
+        allow update, delete: if isPlatformAdmin()
+          || (signedIn() && request.auth.uid == clientId && uid == clientId);
       }
 
       match /socialAccounts/{accountId} {
         // Clients manage their own account metadata (name/link/slot) with
-        // instant activation. OAuth credentials/tokens are never written
-        // from the browser and are rejected here.
+        // instant activation. OAuth tokens are never written from the
+        // browser and are rejected here.
         allow read: if ownsClient(clientId);
-        allow create, update: if ownsClient(clientId)
+        allow create, update: if ownsClient(clientId) && clientActive(clientId)
           && request.resource.data.platform in ['snapchat','tiktok','instagram','facebook','youtube','other']
           && request.resource.data.slot is int
           && request.resource.data.slot >= 1 && request.resource.data.slot <= 5
+          && request.resource.data.name is string
+          && request.resource.data.name.size() >= 1
+          && request.resource.data.name.size() <= 120
+          && request.resource.data.link is string
+          && request.resource.data.link.size() >= 1
+          && request.resource.data.link.size() <= 500
           && !request.resource.data.keys().hasAny(['accessToken','refreshToken','token','secret']);
-        allow delete: if ownsClient(clientId);
+        allow delete: if ownsClient(clientId) && clientActive(clientId);
       }
 
       match /posts/{postId} {
         allow read: if ownsClient(clientId);
-        allow create: if ownsClient(clientId)
+        allow create: if ownsClient(clientId) && clientActive(clientId)
           && request.resource.data.clientId == clientId
           && request.resource.data.status in ['draft', 'pending_approval'];
-        allow update: if ownsClient(clientId)
+        allow update: if ownsClient(clientId) && clientActive(clientId)
           && resource.data.clientId == clientId
-          && request.resource.data.clientId == clientId
-          && request.resource.data.status in
-            ['draft', 'pending_approval', 'approved', 'scheduled', 'publishing', 'published', 'failed', 'cancelled'];
-        allow delete: if isClientAdmin(clientId) || isPlatformAdmin();
+          && request.resource.data.clientId == clientId;
+        allow delete: if ownsClient(clientId);
       }
 
       match /scheduledPosts/{jobId} {
         allow read: if ownsClient(clientId);
-        allow write: if isPlatformAdmin() || isClientAdmin(clientId);
+        allow write: if ownsClient(clientId) && clientActive(clientId);
       }
 
       match /media/{mediaId} {
         allow read: if ownsClient(clientId);
-        allow create: if ownsClient(clientId)
+        allow create: if ownsClient(clientId) && clientActive(clientId)
           && request.resource.data.clientId == clientId;
-        allow update, delete: if isClientAdmin(clientId) || isPlatformAdmin();
+        allow update, delete: if ownsClient(clientId);
       }
 
       match /activityLogs/{logId} {
-        allow read: if isPlatformAdmin() || isClientAdmin(clientId);
+        allow read: if ownsClient(clientId);
         allow create: if ownsClient(clientId)
           && request.resource.data.clientId == clientId;
         allow update, delete: if isPlatformAdmin();
