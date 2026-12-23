@@ -1,6 +1,6 @@
-# SHAHINO SOCIAL HUB — Starter
+# SHAHINO SOCIAL HUB
 
-Multi-tenant social-media management SaaS starter for Snapchat, TikTok, Instagram, Facebook, YouTube and other platforms.
+Multi-tenant social-media management SaaS for Snapchat, TikTok, Instagram, Facebook, YouTube and other platforms.
 
 ## Approved product rules
 - Each client has up to 5 account slots per platform (6 platforms, 30 total).
@@ -17,7 +17,18 @@ Multi-tenant social-media management SaaS starter for Snapchat, TikTok, Instagra
 - Firebase Cloud Functions (to be added for OAuth callbacks, token refresh, publishing and scheduled jobs)
 
 ## Important integration boundaries
-This starter does not claim that social accounts are connected or that publishing is enabled.
+## Current working mode
+The published app works 100% on-device today: email/password registration
+(first account on a device becomes platform admin), isolated client
+workspaces, 6 platforms x 5 account slots with instant activation on save
+(add/edit/delete/open), admin panel (activate/suspend/delete clients) and a
+visitor counter — all persisted in localStorage (`src/store.ts`).
+Cloud sync activates after creating a Firebase project and filling `.env`
+from `.env.example`, then deploying the included rules. Official OAuth
+publishing per platform stays disabled until that platform's app credentials
+are approved; the app never claims otherwise.
+
+This app does not claim that social accounts are connected or that publishing is enabled.
 OAuth credentials and access tokens must be handled only by trusted server-side functions and stored in Secret Manager or another server-only secret store. Do not put access tokens in Firestore documents readable by browsers.
 Each platform has its own API permissions, account-type requirements, review process and publishing restrictions. Build each adapter only after the relevant app credentials and permissions are approved.
 
