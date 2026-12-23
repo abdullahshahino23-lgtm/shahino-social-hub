@@ -1,0 +1,106 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function isPlatformAdmin() {
+      return signedIn() && request.auth.token.platformAdmin == true;
+    }
+
+    function memberDoc(clientId) {
+      return /databases/$(database)/documents/clients/$(clientId)/members/$(request.auth.uid);
+    }
+
+    function isClientMember(clientId) {
+      return signedIn() && exists(memberDoc(clientId));
+    }
+
+    function isClientAdmin(clientId) {
+      return isPlatformAdmin() ||
+        (isClientMember(clientId) &&
+         get(memberDoc(clientId)).data.role == 'client_admin');
+    }
+
+    function ownsClient(clientId) {
+      return isPlatformAdmin() || isClientMember(clientId);
+    }
+
+    match /users/{uid} {
+      allow read: if signedIn() && (request.auth.uid == uid || isPlatformAdmin());
+      // User profile self-updates only; role and tenant membership are server-managed.
+      allow create: if signedIn() && request.auth.uid == uid
+        && !request.resource.data.keys().hasAny(['role', 'clientId', 'platformAdmin']);
+      allow update: if signedIn() && request.auth.uid == uid
+        && request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly(['displayName', 'photoURL', 'locale', 'updatedAt']);
+      allow delete: if isPlatformAdmin();
+    }
+
+    match /clients/{clientId} {
+      allow read: if ownsClient(clientId);
+      allow create, delete: if isPlatformAdmin();
+      allow update: if isPlatformAdmin()
+        || (isClientAdmin(clientId)
+            && request.resource.data.diff(resource.data).affectedKeys()
+              .hasOnly(['brand', 'updatedAt']));
+
+      match /members/{uid} {
+        allow read: if isPlatformAdmin() || (signedIn() && request.auth.uid == uid)
+          || isClientAdmin(clientId);
+        allow write: if isPlatformAdmin();
+      }
+
+      match /socialAccounts/{accountId} {
+        allow read: if ownsClient(clientId);
+        // Account linking, slot assignment and credential changes must go through
+        // trusted server functions. Browser clients cannot write OAuth credentials.
+        allow write: if isPlatformAdmin();
+      }
+
+      match /posts/{postId} {
+        allow read: if ownsClient(clientId);
+        allow create: if ownsClient(clientId)
+          && request.resource.data.clientId == clientId
+          && request.resource.data.status in ['draft', 'pending_approval'];
+        allow update: if ownsClient(clientId)
+          && resource.data.clientId == clientId
+          && request.resource.data.clientId == clientId
+          && request.resource.data.status in
+            ['draft', 'pending_approval', 'approved', 'scheduled', 'publishing', 'published', 'failed', 'cancelled'];
+        allow delete: if isClientAdmin(clientId) || isPlatformAdmin();
+      }
+
+      match /scheduledPosts/{jobId} {
+        allow read: if ownsClient(clientId);
+        allow write: if isPlatformAdmin() || isClientAdmin(clientId);
+      }
+
+      match /media/{mediaId} {
+        allow read: if ownsClient(clientId);
+        allow create: if ownsClient(clientId)
+          && request.resource.data.clientId == clientId;
+        allow update, delete: if isClientAdmin(clientId) || isPlatformAdmin();
+      }
+
+      match /activityLogs/{logId} {
+        allow read: if isPlatformAdmin() || isClientAdmin(clientId);
+        allow create: if ownsClient(clientId)
+          && request.resource.data.clientId == clientId;
+        allow update, delete: if isPlatformAdmin();
+      }
+    }
+
+    match /subscriptions/{subscriptionId} {
+      allow read: if isPlatformAdmin()
+        || (signedIn() && resource.data.clientId != null
+            && isClientMember(resource.data.clientId));
+      allow create, update, delete: if isPlatformAdmin();
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

@@ -1,0 +1,22 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+    function signedIn() { return request.auth != null; }
+    function isPlatformAdmin() {
+      return signedIn() && request.auth.token.platformAdmin == true;
+    }
+    function memberPath(clientId) {
+      return /databases/(default)/documents/clients/$(clientId)/members/$(request.auth.uid);
+    }
+    function isMember(clientId) {
+      return signedIn() && firestore.exists(memberPath(clientId));
+    }
+
+    match /clients/{clientId}/{allPaths=**} {
+      allow read: if isPlatformAdmin() || isMember(clientId);
+      allow write: if (isPlatformAdmin() || isMember(clientId))
+        && request.resource.size < 100 * 1024 * 1024
+        && request.resource.contentType.matches('image/.*|video/.*');
+    }
+  }
+}
