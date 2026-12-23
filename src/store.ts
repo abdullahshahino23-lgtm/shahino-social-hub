@@ -205,6 +205,192 @@ export async function deleteAccount(userId: string, accountId: string): Promise<
   await deleteDoc(doc(db, "clients", userId, "socialAccounts", accountId));
 }
 
+// ---- Orders & scheduling ----
+// An order is the client's command/post. Drafts and "publish now"
+// orders live in clients/{uid}/posts; scheduled ones live in
+// clients/{uid}/scheduledPosts. Actual publishing on a platform only
+// starts after that platform's official OAuth app is approved, so a
+// "now" order is saved as pending_approval (= awaiting the official
+// connection) and is never claimed as published.
+export type OrderMode = "draft" | "now" | "scheduled";
+export type OrderStatus = "draft" | "pending_approval" | "scheduled";
+
+export interface HubOrder {
+  id: string;
+  text: string;
+  platform: Platform;
+  accountId: string;
+  accountName: string;
+  mode: OrderMode;
+  status: OrderStatus;
+  scheduledAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface OrderInput {
+  text: string;
+  platform: Platform;
+  accountId: string;
+  accountName: string;
+  mode: OrderMode;
+  scheduledAt: string | null;
+}
+
+const orderCollection = (mode: OrderMode) =>
+  mode === "scheduled" ? "scheduledPosts" : "posts";
+const orderStatus = (mode: OrderMode): OrderStatus =>
+  mode === "draft" ? "draft" : mode === "scheduled" ? "scheduled" : "pending_approval";
+
+export function watchOrders(
+  userId: string,
+  cb: (orders: HubOrder[]) => void
+): () => void {
+  const byCollection: Record<string, HubOrder[]> = { posts: [], scheduledPosts: [] };
+  const emit = () => {
+    const list = [...byCollection.posts, ...byCollection.scheduledPosts];
+    list.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    cb(list);
+  };
+  const unsubs = (["posts", "scheduledPosts"] as const).map((col) =>
+    onSnapshot(
+      collection(db, "clients", userId, col),
+      (snap) => {
+        byCollection[col] = snap.docs.map((d) => {
+          const o = d.data();
+          const status = String(o.status ?? "draft") as OrderStatus;
+          return {
+            id: d.id,
+            text: String(o.text ?? ""),
+            platform: o.targetPlatform as Platform,
+            accountId: String(o.targetAccountId ?? ""),
+            accountName: String(o.targetAccountName ?? ""),
+            mode: (o.mode as OrderMode) ??
+              (status === "scheduled" ? "scheduled" : status === "draft" ? "draft" : "now"),
+            status,
+            scheduledAt: o.scheduledAt ? String(o.scheduledAt) : null,
+            createdAt: String(o.createdAt ?? ""),
+            updatedAt: String(o.updatedAt ?? ""),
+          };
+        });
+        emit();
+      },
+      () => { byCollection[col] = []; emit(); }
+    )
+  );
+  return () => unsubs.forEach((u) => u());
+}
+
+export async function saveOrder(
+  userId: string,
+  input: OrderInput,
+  existing?: HubOrder
+): Promise<void> {
+  if (!input.text.trim()) throw new Error("اكتب نص الأمر أو المنشور");
+  if (!input.accountId) throw new Error("اختار الحساب اللي هيتنشر عليه");
+  if (input.mode === "scheduled") {
+    if (!input.scheduledAt) throw new Error("حدد موعد النشر");
+    if (new Date(input.scheduledAt).getTime() <= Date.now())
+      throw new Error("موعد النشر لازم يكون في المستقبل");
+  }
+  const col = orderCollection(input.mode);
+  const ref = existing
+    ? doc(db, "clients", userId, col, existing.id)
+    : doc(collection(db, "clients", userId, col));
+  try {
+    await setDoc(ref, {
+      clientId: userId,
+      text: input.text.trim(),
+      targetPlatform: input.platform,
+      targetAccountId: input.accountId,
+      targetAccountName: input.accountName,
+      mode: input.mode,
+      status: orderStatus(input.mode),
+      delivery: "awaiting_official_connection",
+      scheduledAt: input.mode === "scheduled" ? input.scheduledAt : null,
+      createdBy: userId,
+      createdAt: existing?.createdAt || now(),
+      updatedAt: now(),
+      updatedAtServer: serverTimestamp(),
+    });
+    // Editing may move the order between posts and scheduledPosts.
+    if (existing && orderCollection(existing.mode) !== col) {
+      await deleteDoc(doc(db, "clients", userId, orderCollection(existing.mode), existing.id));
+    }
+  } catch (err) { throw authError(err); }
+}
+
+export async function deleteOrder(userId: string, order: HubOrder): Promise<void> {
+  await deleteDoc(doc(db, "clients", userId, orderCollection(order.mode), order.id));
+}
+
+// ---- TikTok Ads ----
+// Ad-account metadata only (name + advertiser id). Launching campaigns
+// from the hub starts after the ad account is approved/linked through
+// TikTok's official flow; nothing is spent from here.
+export interface HubAdAccount {
+  id: string;
+  name: string;
+  advertiserId: string;
+  status: "awaiting_approval";
+  createdAt: string;
+  updatedAt: string;
+}
+
+export function watchAdAccounts(
+  userId: string,
+  cb: (accounts: HubAdAccount[]) => void
+): () => void {
+  return onSnapshot(
+    collection(db, "clients", userId, "adAccounts"),
+    (snap) => {
+      const list: HubAdAccount[] = snap.docs.map((d) => {
+        const a = d.data();
+        return {
+          id: d.id,
+          name: String(a.name ?? ""),
+          advertiserId: String(a.advertiserId ?? ""),
+          status: "awaiting_approval",
+          createdAt: String(a.createdAt ?? ""),
+          updatedAt: String(a.updatedAt ?? ""),
+        };
+      });
+      list.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+      cb(list);
+    },
+    () => cb([])
+  );
+}
+
+export async function saveAdAccount(
+  userId: string,
+  name: string,
+  advertiserId: string,
+  existing?: HubAdAccount
+): Promise<void> {
+  if (!name.trim()) throw new Error("اكتب اسم الحساب الإعلاني");
+  if (!advertiserId.trim()) throw new Error("اكتب معرّف الحساب الإعلاني");
+  const ref = existing
+    ? doc(db, "clients", userId, "adAccounts", existing.id)
+    : doc(collection(db, "clients", userId, "adAccounts"));
+  try {
+    await setDoc(ref, {
+      clientId: userId,
+      provider: "tiktok_ads",
+      name: name.trim(),
+      advertiserId: advertiserId.trim(),
+      status: "awaiting_approval",
+      createdAt: existing?.createdAt || now(),
+      updatedAt: now(),
+      updatedAtServer: serverTimestamp(),
+    });
+  } catch (err) { throw authError(err); }
+}
+
+export async function deleteAdAccount(userId: string, id: string): Promise<void> {
+  await deleteDoc(doc(db, "clients", userId, "adAccounts", id));
+}
+
 // ---- Platform admin ----
 export interface AdminRow extends HubUser { accountCount: number }
 
@@ -236,8 +422,10 @@ export async function adminSetStatus(userId: string, status: "active" | "suspend
 }
 
 export async function adminDeleteUser(userId: string): Promise<void> {
-  const accounts = await getDocs(collection(db, "clients", userId, "socialAccounts"));
-  await Promise.all(accounts.docs.map((d) => deleteDoc(d.ref)));
+  for (const col of ["socialAccounts", "posts", "scheduledPosts", "adAccounts"]) {
+    const docs = await getDocs(collection(db, "clients", userId, col));
+    await Promise.all(docs.docs.map((d) => deleteDoc(d.ref)));
+  }
   await deleteDoc(doc(db, "clients", userId, "members", userId)).catch(() => {});
   await deleteDoc(doc(db, "users", userId)).catch(() => {});
   await deleteDoc(doc(db, "clients", userId));

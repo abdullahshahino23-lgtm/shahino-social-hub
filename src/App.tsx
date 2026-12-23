@@ -3,8 +3,11 @@ import { PLATFORMS, SLOTS_PER_PLATFORM } from "./accountSlots";
 import type { Platform } from "./types";
 import {
   adminDeleteUser, adminSetStatus, adminUsers, countVisit,
-  deleteAccount, login, logout, register, saveAccount, subscribeAuth,
-  watchAccounts, type AdminRow, type HubAccount, type HubUser,
+  deleteAccount, deleteAdAccount, deleteOrder, login, logout, register,
+  saveAccount, saveAdAccount, saveOrder, subscribeAuth,
+  watchAccounts, watchAdAccounts, watchOrders,
+  type AdminRow, type HubAccount, type HubAdAccount, type HubOrder,
+  type HubUser, type OrderMode,
 } from "./store";
 import "./app.css";
 
@@ -30,6 +33,9 @@ export default function App() {
   const [visits, setVisits] = useState(0);
   const [open, setOpen] = useState<Platform | null>(null);
   const [accounts, setAccounts] = useState<HubAccount[]>([]);
+  const [orders, setOrders] = useState<HubOrder[]>([]);
+  const [adAccounts, setAdAccounts] = useState<HubAdAccount[]>([]);
+  const [tab, setTab] = useState<"accounts" | "orders" | "ads">("accounts");
   const [showAdmin, setShowAdmin] = useState(false);
   const [toast, setToast] = useState("");
 
@@ -40,8 +46,13 @@ export default function App() {
     return () => { unsub(); clearTimeout(t); };
   }, []);
   useEffect(() => {
-    if (!user) { setAccounts([]); return; }
-    return watchAccounts(user.id, setAccounts);
+    if (!user) { setAccounts([]); setOrders([]); setAdAccounts([]); return; }
+    const unsubs = [
+      watchAccounts(user.id, setAccounts),
+      watchOrders(user.id, setOrders),
+      watchAdAccounts(user.id, setAdAccounts),
+    ];
+    return () => unsubs.forEach((u) => u());
   }, [user]);
   const flash = (msg: string) => { setToast(msg); setTimeout(() => setToast(""), 2600); };
 
@@ -89,6 +100,40 @@ export default function App() {
 
       {showAdmin && user.role === "admin" && <AdminPanel me={user} flash={flash} />}
 
+      <nav className="tabs" aria-label="أقسام المنصة">
+        <button type="button" className={tab === "accounts" ? "tab active" : "tab"}
+          onClick={() => setTab("accounts")}>👥 حساباتي</button>
+        <button type="button" className={tab === "orders" ? "tab active" : "tab"}
+          onClick={() => setTab("orders")}>📝 الأوامر والجدولة</button>
+        <button type="button" className={tab === "ads" ? "tab active" : "tab"}
+          onClick={() => setTab("ads")}>📣 TikTok Ads</button>
+      </nav>
+
+      {tab === "orders" && (
+        <OrdersPanel
+          accounts={accounts}
+          orders={orders}
+          onSave={async (input, existing) => {
+            await saveOrder(user.id, input, existing);
+            flash(input.mode === "scheduled" ? "اتجدول الأمر ✅"
+              : input.mode === "draft" ? "اتحفظت المسودة ✅" : "اتحفظ الأمر ✅");
+          }}
+          onDelete={async (order) => { await deleteOrder(user.id, order); flash("اتحذف الأمر"); }}
+        />
+      )}
+
+      {tab === "ads" && (
+        <AdsPanel
+          adAccounts={adAccounts}
+          onSave={async (name, advertiserId, existing) => {
+            await saveAdAccount(user.id, name, advertiserId, existing);
+            flash("اتحفظ الحساب الإعلاني ✅");
+          }}
+          onDelete={async (id) => { await deleteAdAccount(user.id, id); flash("اتحذف الحساب الإعلاني"); }}
+        />
+      )}
+
+      {tab === "accounts" && (<>
       <p className="hint top-hint">
         دوس على أي منصة وضيف حساباتك — الحساب بيتفعّل فورًا أول ما تدوس حفظ،
         وبياناتك محفوظة سحابيًا وتفتحها من أي جهاز.
@@ -130,6 +175,7 @@ export default function App() {
         <span>حساباتك المفعّلة {accounts.length} من {PLATFORMS.length * SLOTS_PER_PLATFORM}</span>
         <strong>{accounts.length} حساباً</strong>
       </footer>
+      </>)}
       <p className="visits">👁 عدد الزوار: {visits}</p>
       {toast && <div className="toast" role="status">{toast}</div>}
     </main>
@@ -312,6 +358,234 @@ function AdminPanel({ me, flash }: { me: HubUser; flash: (m: string) => void }) 
         ))}
       </div>
       <p className="hint">العملاء وحساباتهم محفوظة سحابيًا في Firebase.</p>
+    </section>
+  );
+}
+
+const orderStatusLabel: Record<HubOrder["status"], string> = {
+  draft: "مسودة",
+  pending_approval: "بانتظار الربط الرسمي",
+  scheduled: "مجدول — بانتظار الربط الرسمي",
+};
+
+function formatWhen(iso: string | null): string {
+  if (!iso) return "";
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? iso : d.toLocaleString("ar-EG", {
+    day: "numeric", month: "long", hour: "numeric", minute: "2-digit",
+  });
+}
+
+function OrdersPanel({ accounts, orders, onSave, onDelete }: {
+  accounts: HubAccount[];
+  orders: HubOrder[];
+  onSave: (
+    input: { text: string; platform: Platform; accountId: string; accountName: string; mode: OrderMode; scheduledAt: string | null },
+    existing?: HubOrder
+  ) => Promise<void>;
+  onDelete: (order: HubOrder) => Promise<void>;
+}) {
+  const [text, setText] = useState("");
+  const [accountId, setAccountId] = useState("");
+  const [mode, setMode] = useState<OrderMode>("now");
+  const [when, setWhen] = useState("");
+  const [editing, setEditing] = useState<HubOrder | null>(null);
+  const [error, setError] = useState("");
+  const [saving, setSaving] = useState(false);
+
+  const selected = accounts.find((a) => a.id === accountId) ?? accounts[0];
+
+  const reset = () => {
+    setText(""); setAccountId(""); setMode("now"); setWhen("");
+    setEditing(null); setError("");
+  };
+
+  const startEdit = (order: HubOrder) => {
+    setEditing(order);
+    setText(order.text);
+    setAccountId(order.accountId);
+    setMode(order.mode);
+    setWhen(order.scheduledAt ? order.scheduledAt.slice(0, 16) : "");
+    setError("");
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  };
+
+  const save = async () => {
+    if (saving) return;
+    if (!selected) { setError("ضيف حساب مفعّل الأول من تبويب «حساباتي»"); return; }
+    setSaving(true); setError("");
+    try {
+      await onSave({
+        text,
+        platform: selected.platform,
+        accountId: selected.id,
+        accountName: selected.name,
+        mode,
+        scheduledAt: mode === "scheduled" && when ? new Date(when).toISOString() : null,
+      }, editing ?? undefined);
+      reset();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "حصلت مشكلة، جرّب تاني");
+    } finally { setSaving(false); }
+  };
+
+  return (
+    <section className="panel" aria-label="الأوامر والجدولة">
+      <h2>📝 الأوامر والجدولة</h2>
+      <p className="hint top-hint">
+        اكتب الأمر أو المنشور، اختار الحساب، وحدد ينشر إمتى.
+        الأوامر بتتحفظ سحابيًا على طول، وتنفيذ النشر على المنصة بيبدأ
+        بعد اعتماد الربط الرسمي لكل منصة — مش هنقول إنه اتنشر قبل كده.
+      </p>
+
+      <div className="form">
+        <textarea value={text} onChange={(e) => setText(e.target.value)}
+          placeholder="اكتب الأمر أو نص المنشور هنا…" rows={3} maxLength={2000} />
+        {accounts.length === 0 ? (
+          <p className="error">لسه معندكش حسابات مفعّلة — ضيف حساب من تبويب «حساباتي» الأول.</p>
+        ) : (
+          <select value={selected?.id ?? ""} onChange={(e) => setAccountId(e.target.value)}
+            aria-label="الحساب اللي هيتنشر عليه">
+            {accounts.map((a) => (
+              <option key={a.id} value={a.id}>{meta[a.platform].label} — {a.name}</option>
+            ))}
+          </select>
+        )}
+        <div className="mode-row" role="group" aria-label="موعد النشر">
+          <button type="button" className={mode === "draft" ? "mode active" : "mode"}
+            onClick={() => setMode("draft")}>مسودة</button>
+          <button type="button" className={mode === "now" ? "mode active" : "mode"}
+            onClick={() => setMode("now")}>نشر فوري</button>
+          <button type="button" className={mode === "scheduled" ? "mode active" : "mode"}
+            onClick={() => setMode("scheduled")}>مجدول</button>
+        </div>
+        {mode === "scheduled" && (
+          <input type="datetime-local" value={when} onChange={(e) => setWhen(e.target.value)}
+            aria-label="موعد النشر" />
+        )}
+        {error && <p className="error">{error}</p>}
+        <div className="row-btns">
+          <button type="button" className="primary grow" onClick={save}
+            disabled={saving || accounts.length === 0}>
+            {saving ? "بيتحفظ…"
+              : editing ? "حفظ التعديل ✅"
+              : mode === "scheduled" ? "جدولة الأمر ✅"
+              : mode === "draft" ? "حفظ المسودة ✅" : "حفظ الأمر ✅"}
+          </button>
+          {editing && (
+            <button type="button" className="mini" onClick={reset}>إلغاء التعديل</button>
+          )}
+        </div>
+      </div>
+
+      <h3 className="list-title">أوامرك ومنشوراتك ({orders.length})</h3>
+      {orders.length === 0 && (
+        <p className="hint">لسه مفيش أوامر — اكتب أول أمر فوق ودوس حفظ.</p>
+      )}
+      <div className="slots">
+        {orders.map((order) => (
+          <div className="slot filled" key={order.id}>
+            <span className="slot-info">
+              <b className="slot-name order-text">{order.text}</b>
+              <small>{meta[order.platform]?.label ?? order.platform} — {order.accountName}</small>
+              {order.mode === "scheduled" && order.scheduledAt && (
+                <small>الموعد: {formatWhen(order.scheduledAt)}</small>
+              )}
+            </span>
+            <span className="badge">{orderStatusLabel[order.status]}</span>
+            <span className="row-btns">
+              <button type="button" className="mini" onClick={() => startEdit(order)}>تعديل</button>
+              <button type="button" className="mini danger"
+                onClick={() => { if (confirm("حذف الأمر ده؟")) onDelete(order).catch(() => {}); }}>
+                حذف
+              </button>
+            </span>
+          </div>
+        ))}
+      </div>
+    </section>
+  );
+}
+
+function AdsPanel({ adAccounts, onSave, onDelete }: {
+  adAccounts: HubAdAccount[];
+  onSave: (name: string, advertiserId: string, existing?: HubAdAccount) => Promise<void>;
+  onDelete: (id: string) => Promise<void>;
+}) {
+  const [name, setName] = useState("");
+  const [advertiserId, setAdvertiserId] = useState("");
+  const [editing, setEditing] = useState<HubAdAccount | null>(null);
+  const [error, setError] = useState("");
+  const [saving, setSaving] = useState(false);
+
+  const reset = () => { setName(""); setAdvertiserId(""); setEditing(null); setError(""); };
+
+  const save = async () => {
+    if (saving) return;
+    setSaving(true); setError("");
+    try {
+      await onSave(name, advertiserId, editing ?? undefined);
+      reset();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "حصلت مشكلة، جرّب تاني");
+    } finally { setSaving(false); }
+  };
+
+  return (
+    <section className="panel" aria-label="إعلانات TikTok">
+      <h2>📣 TikTok Ads</h2>
+      <p className="hint top-hint">
+        ضيف حسابك الإعلاني على TikTok هنا عشان يبقى جاهز في منصتك.
+        إطلاق الحملات من جوه المنصة بيتفعّل بعد اعتماد الحساب الإعلاني
+        وربطه رسميًا — لحد وقتها مفيش أي صرف أو حملات بتتعمل من هنا.
+      </p>
+
+      <div className="form">
+        <input value={name} onChange={(e) => setName(e.target.value)}
+          placeholder="اسم الحساب الإعلاني (مثال: إعلانات المطعم)" maxLength={120} />
+        <input value={advertiserId} onChange={(e) => setAdvertiserId(e.target.value)}
+          placeholder="معرّف الحساب الإعلاني Advertiser ID" dir="ltr" maxLength={64} />
+        {error && <p className="error">{error}</p>}
+        <div className="row-btns">
+          <button type="button" className="primary grow" onClick={save} disabled={saving}>
+            {saving ? "بيتحفظ…" : editing ? "حفظ التعديل ✅" : "حفظ الحساب الإعلاني ✅"}
+          </button>
+          {editing && (
+            <button type="button" className="mini" onClick={reset}>إلغاء التعديل</button>
+          )}
+        </div>
+        <a className="mini open ads-open" href="https://ads.tiktok.com/"
+          target="_blank" rel="noreferrer">فتح TikTok Ads Manager ↗</a>
+      </div>
+
+      <h3 className="list-title">حساباتك الإعلانية ({adAccounts.length})</h3>
+      {adAccounts.length === 0 && (
+        <p className="hint">لسه مفيش حسابات إعلانية — ضيف أول حساب فوق.</p>
+      )}
+      <div className="slots">
+        {adAccounts.map((account) => (
+          <div className="slot filled" key={account.id}>
+            <span className="slot-info">
+              <b className="slot-name">{account.name}</b>
+              <small dir="ltr">{account.advertiserId}</small>
+            </span>
+            <span className="badge warn">بانتظار اعتماد الحساب الإعلاني</span>
+            <span className="row-btns">
+              <a className="mini open" href="https://ads.tiktok.com/"
+                target="_blank" rel="noreferrer">Ads Manager</a>
+              <button type="button" className="mini" onClick={() => {
+                setEditing(account); setName(account.name);
+                setAdvertiserId(account.advertiserId); setError("");
+                window.scrollTo({ top: 0, behavior: "smooth" });
+              }}>تعديل</button>
+              <button type="button" className="mini danger"
+                onClick={() => { if (confirm(`حذف الحساب الإعلاني «${account.name}»؟`)) onDelete(account.id).catch(() => {}); }}>
+                حذف
+              </button>
+            </span>
+          </div>
+        ))}
+      </div>
     </section>
   );
 }

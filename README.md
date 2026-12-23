@@ -23,7 +23,16 @@ email/password Authentication, an isolated Firestore workspace per client
 (`clients/{uid}`, accounts in `clients/{uid}/socialAccounts/{platform}_{slot}`),
 instant account activation on save (add/edit/delete/open), a platform-admin
 panel for the owner account (activate/suspend/delete clients) and a public
-visitor counter (`stats/visits`). Access is enforced by `firestore.rules`;
+visitor counter (`stats/visits`), an orders & scheduling section
+(drafts / publish-now orders in `clients/{uid}/posts`, scheduled orders in
+`clients/{uid}/scheduledPosts`, each targeting one of the client's activated
+accounts, with edit/delete; a publish-now order is saved as
+`pending_approval` = awaiting the platform's official connection and is
+never claimed as published), and a TikTok Ads section
+(`clients/{uid}/adAccounts` — ad-account name + advertiser id only, status
+`awaiting_approval`, link out to TikTok Ads Manager; no spend or campaign
+creation from the hub until the ad account is officially approved/linked).
+Access is enforced by `firestore.rules`;
 deploy rule changes with `firebase deploy --only firestore:rules` (project
 config in `firebase.json` / `.firebaserc`). Official OAuth publishing per
 platform stays disabled until that platform's app credentials are approved;

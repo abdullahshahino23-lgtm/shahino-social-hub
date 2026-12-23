@@ -58,3 +58,20 @@ h1{font-size:clamp(19px,4.5vw,30px);margin:0;letter-spacing:.5px}
 .visits{text-align:center;color:#9a9a9a;font-weight:700;margin:16px 0 0}
 .toast{position:fixed;bottom:22px;left:50%;transform:translateX(-50%);background:#06351c;color:#2ee06f;
   border:1px solid #0a5c30;border-radius:999px;padding:12px 24px;font-weight:800;z-index:50;box-shadow:0 8px 30px rgba(0,0,0,.6)}
+.tabs{display:grid;grid-template-columns:repeat(3,1fr);gap:9px;margin-bottom:16px}
+.tab{background:#1e1e1e;color:#fff;border:2px solid #2e2e2e;border-radius:14px;padding:15px 6px;
+  font-family:inherit;font-size:15px;font-weight:800;cursor:pointer}
+.tab.active{background:#06351c;color:#2ee06f;border-color:#0a5c30}
+.form{display:grid;gap:11px;margin-bottom:8px}
+.form input,.form textarea,.form select{width:100%;padding:15px;border-radius:13px;border:1px solid #3a3a3a;
+  background:#1e1e1e;color:#fff;font-family:inherit;font-size:16px}
+.form textarea{resize:vertical;line-height:1.8}
+.form input[type="datetime-local"]{color-scheme:dark}
+.mode-row{display:grid;grid-template-columns:repeat(3,1fr);gap:9px}
+.mode{background:#262626;color:#fff;border:2px solid #3a3a3a;border-radius:13px;padding:14px 6px;
+  font-family:inherit;font-size:15px;font-weight:800;cursor:pointer}
+.mode.active{background:#141c2e;color:#f5c518;border-color:#f5c518}
+.list-title{margin:20px 0 12px;font-size:17px}
+.order-text{white-space:pre-wrap;word-break:break-word;line-height:1.8}
+.badge.warn{background:#3a2c05;color:#f5c518}
+.ads-open{text-align:center;padding:14px;font-size:16px}

@@ -95,20 +95,63 @@ service cloud.firestore {
         allow delete: if ownsClient(clientId) && clientActive(clientId);
       }
 
+      // Orders & scheduling. Drafts and "publish now" orders live in
+      // posts (a now order is pending_approval = awaiting the platform's
+      // official OAuth connection; it is never marked published from the
+      // browser). Scheduled orders live in scheduledPosts. Tokens are
+      // rejected here, as everywhere client-readable.
+      function validOrder() {
+        return request.resource.data.clientId == clientId
+          && request.resource.data.text is string
+          && request.resource.data.text.size() >= 1
+          && request.resource.data.text.size() <= 2000
+          && request.resource.data.targetPlatform in
+            ['snapchat','tiktok','instagram','facebook','youtube','other']
+          && request.resource.data.targetAccountId is string
+          && request.resource.data.targetAccountId.size() >= 1
+          && request.resource.data.targetAccountId.size() <= 200
+          && !request.resource.data.keys().hasAny(['accessToken','refreshToken','token','secret']);
+      }
+
       match /posts/{postId} {
         allow read: if ownsClient(clientId);
         allow create: if ownsClient(clientId) && clientActive(clientId)
-          && request.resource.data.clientId == clientId
+          && validOrder()
           && request.resource.data.status in ['draft', 'pending_approval'];
         allow update: if ownsClient(clientId) && clientActive(clientId)
           && resource.data.clientId == clientId
-          && request.resource.data.clientId == clientId;
+          && validOrder()
+          && request.resource.data.status in ['draft', 'pending_approval'];
         allow delete: if ownsClient(clientId);
       }
 
       match /scheduledPosts/{jobId} {
         allow read: if ownsClient(clientId);
-        allow write: if ownsClient(clientId) && clientActive(clientId);
+        allow create, update: if ownsClient(clientId) && clientActive(clientId)
+          && validOrder()
+          && request.resource.data.status == 'scheduled'
+          && request.resource.data.scheduledAt is string
+          && request.resource.data.scheduledAt.size() >= 1;
+        allow delete: if ownsClient(clientId);
+      }
+
+      // TikTok Ads account metadata only (name + advertiser id).
+      // Campaign launch from the hub waits for official ad-account
+      // approval/linking; no spend happens from the browser.
+      match /adAccounts/{adAccountId} {
+        allow read: if ownsClient(clientId);
+        allow create, update: if ownsClient(clientId) && clientActive(clientId)
+          && request.resource.data.clientId == clientId
+          && request.resource.data.provider == 'tiktok_ads'
+          && request.resource.data.name is string
+          && request.resource.data.name.size() >= 1
+          && request.resource.data.name.size() <= 120
+          && request.resource.data.advertiserId is string
+          && request.resource.data.advertiserId.size() >= 1
+          && request.resource.data.advertiserId.size() <= 64
+          && request.resource.data.status == 'awaiting_approval'
+          && !request.resource.data.keys().hasAny(['accessToken','refreshToken','token','secret']);
+        allow delete: if ownsClient(clientId) && clientActive(clientId);
       }
 
       match /media/{mediaId} {
