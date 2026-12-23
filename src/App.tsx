@@ -34,7 +34,11 @@ export default function App() {
   const [toast, setToast] = useState("");
 
   useEffect(() => { countVisit().then(setVisits).catch(() => {}); }, []);
-  useEffect(() => subscribeAuth((u) => { setUser(u); setAuthReady(true); }), []);
+  useEffect(() => {
+    const unsub = subscribeAuth((u) => { setUser(u); setAuthReady(true); });
+    const t = setTimeout(() => setAuthReady(true), 4000);
+    return () => { unsub(); clearTimeout(t); };
+  }, []);
   useEffect(() => {
     if (!user) { setAccounts([]); return; }
     return watchAccounts(user.id, setAccounts);
