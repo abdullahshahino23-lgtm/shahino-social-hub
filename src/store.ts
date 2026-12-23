@@ -16,6 +16,7 @@ import {
 } from "firebase/firestore";
 import { ADMIN_EMAIL, auth, db } from "./firebase";
 import type { Platform } from "./types";
+import { DEFAULT_TRENDS, type TrendCategory, type TrendItem } from "./trends";
 
 export interface HubUser {
   id: string;
@@ -214,10 +215,15 @@ export async function deleteAccount(userId: string, accountId: string): Promise<
 // connection) and is never claimed as published.
 export type OrderMode = "draft" | "now" | "scheduled";
 export type OrderStatus = "draft" | "pending_approval" | "scheduled";
+export type ContentType = "reel" | "story" | "video" | "photo" | "text";
+export const CONTENT_TYPES: ContentType[] = ["reel", "story", "video", "photo", "text"];
 
 export interface HubOrder {
   id: string;
   text: string;
+  contentType: ContentType;
+  mediaUrl: string;
+  trends: string[];
   platform: Platform;
   accountId: string;
   accountName: string;
@@ -230,6 +236,9 @@ export interface HubOrder {
 
 export interface OrderInput {
   text: string;
+  contentType: ContentType;
+  mediaUrl: string;
+  trends: string[];
   platform: Platform;
   accountId: string;
   accountName: string;
@@ -262,6 +271,10 @@ export function watchOrders(
           return {
             id: d.id,
             text: String(o.text ?? ""),
+            contentType: CONTENT_TYPES.includes(o.contentType as ContentType)
+              ? (o.contentType as ContentType) : "text",
+            mediaUrl: String(o.mediaUrl ?? ""),
+            trends: Array.isArray(o.trends) ? o.trends.map(String) : [],
             platform: o.targetPlatform as Platform,
             accountId: String(o.targetAccountId ?? ""),
             accountName: String(o.targetAccountName ?? ""),
@@ -287,6 +300,10 @@ export async function saveOrder(
   existing?: HubOrder
 ): Promise<void> {
   if (!input.text.trim()) throw new Error("اكتب نص الأمر أو المنشور");
+  if (!CONTENT_TYPES.includes(input.contentType)) throw new Error("اختار نوع المحتوى");
+  const mediaUrl = input.contentType === "text" ? "" : input.mediaUrl.trim();
+  if (mediaUrl && !/^https?:\/\/\S+$/i.test(mediaUrl))
+    throw new Error("رابط الميديا لازم يبدأ بـ https://");
   if (!input.accountId) throw new Error("اختار الحساب اللي هيتنشر عليه");
   if (input.mode === "scheduled") {
     if (!input.scheduledAt) throw new Error("حدد موعد النشر");
@@ -301,6 +318,9 @@ export async function saveOrder(
     await setDoc(ref, {
       clientId: userId,
       text: input.text.trim(),
+      contentType: input.contentType,
+      mediaUrl,
+      trends: [...new Set(input.trends.map((x) => x.trim()).filter(Boolean))].slice(0, 20),
       targetPlatform: input.platform,
       targetAccountId: input.accountId,
       targetAccountName: input.accountName,
@@ -322,6 +342,42 @@ export async function saveOrder(
 
 export async function deleteOrder(userId: string, order: HubOrder): Promise<void> {
   await deleteDoc(doc(db, "clients", userId, orderCollection(order.mode), order.id));
+}
+
+// ---- Trends list ----
+// Starter defaults live in trends.ts; the platform admin can edit the
+// list from the admin panel, saved in config/trends and shown to every
+// client. Until the updated Firestore rules are published the config
+// doc is unreadable, so clients simply see the built-in defaults.
+export function watchTrends(cb: (trends: TrendItem[]) => void): () => void {
+  return onSnapshot(
+    doc(db, "config", "trends"),
+    (snap) => {
+      const items = snap.exists() ? snap.data().items : null;
+      if (Array.isArray(items) && items.length) {
+        cb(items
+          .filter((i) => i && typeof i.label === "string" && i.label.trim())
+          .map((i) => ({
+            category: (["hashtag", "idea", "music", "challenge"].includes(i.category)
+              ? i.category : "idea") as TrendCategory,
+            label: String(i.label).trim(),
+          })));
+      } else cb(DEFAULT_TRENDS);
+    },
+    () => cb(DEFAULT_TRENDS)
+  );
+}
+
+export async function saveTrends(items: TrendItem[]): Promise<void> {
+  const clean = items
+    .map((i) => ({ category: i.category, label: i.label.trim() }))
+    .filter((i) => i.label)
+    .slice(0, 200);
+  try {
+    await setDoc(doc(db, "config", "trends"), {
+      items: clean, updatedAt: now(), updatedAtServer: serverTimestamp(),
+    });
+  } catch (err) { throw authError(err); }
 }
 
 // ---- TikTok Ads ----

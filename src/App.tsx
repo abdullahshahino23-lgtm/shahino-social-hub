@@ -4,11 +4,15 @@ import type { Platform } from "./types";
 import {
   adminDeleteUser, adminSetStatus, adminUsers, countVisit,
   deleteAccount, deleteAdAccount, deleteOrder, login, logout, register,
-  saveAccount, saveAdAccount, saveOrder, subscribeAuth,
-  watchAccounts, watchAdAccounts, watchOrders,
-  type AdminRow, type HubAccount, type HubAdAccount, type HubOrder,
-  type HubUser, type OrderMode,
+  saveAccount, saveAdAccount, saveOrder, saveTrends, subscribeAuth,
+  watchAccounts, watchAdAccounts, watchOrders, watchTrends,
+  type AdminRow, type ContentType, type HubAccount, type HubAdAccount, type HubOrder,
+  type HubUser, type OrderInput, type OrderMode,
 } from "./store";
+import {
+  DEFAULT_TRENDS, TREND_CATEGORY_ICON, TREND_CATEGORY_LABEL,
+  type TrendCategory, type TrendItem,
+} from "./trends";
 import "./app.css";
 
 const meta: Record<Platform, { label: string; icon: string; main: boolean; base: string }> = {
@@ -35,6 +39,7 @@ export default function App() {
   const [accounts, setAccounts] = useState<HubAccount[]>([]);
   const [orders, setOrders] = useState<HubOrder[]>([]);
   const [adAccounts, setAdAccounts] = useState<HubAdAccount[]>([]);
+  const [trends, setTrends] = useState<TrendItem[]>(DEFAULT_TRENDS);
   const [tab, setTab] = useState<"accounts" | "orders" | "ads">("accounts");
   const [showAdmin, setShowAdmin] = useState(false);
   const [toast, setToast] = useState("");
@@ -51,6 +56,7 @@ export default function App() {
       watchAccounts(user.id, setAccounts),
       watchOrders(user.id, setOrders),
       watchAdAccounts(user.id, setAdAccounts),
+      watchTrends(setTrends),
     ];
     return () => unsubs.forEach((u) => u());
   }, [user]);
@@ -98,7 +104,10 @@ export default function App() {
         </span>
       </div>
 
-      {showAdmin && user.role === "admin" && <AdminPanel me={user} flash={flash} />}
+      {showAdmin && user.role === "admin" && (
+        <AdminPanel me={user} flash={flash} trends={trends}
+          onSaveTrends={async (items) => { await saveTrends(items); flash("اتحفظت التريندات ✅"); }} />
+      )}
 
       <nav className="tabs" aria-label="أقسام المنصة">
         <button type="button" className={tab === "accounts" ? "tab active" : "tab"}
@@ -113,6 +122,7 @@ export default function App() {
         <OrdersPanel
           accounts={accounts}
           orders={orders}
+          trends={trends}
           onSave={async (input, existing) => {
             await saveOrder(user.id, input, existing);
             flash(input.mode === "scheduled" ? "اتجدول الأمر ✅"
@@ -322,7 +332,10 @@ function PlatformPanel({ platform, accounts, onSave, onDelete }: {
   );
 }
 
-function AdminPanel({ me, flash }: { me: HubUser; flash: (m: string) => void }) {
+function AdminPanel({ me, flash, trends, onSaveTrends }: {
+  me: HubUser; flash: (m: string) => void;
+  trends: TrendItem[]; onSaveTrends: (items: TrendItem[]) => Promise<void>;
+}) {
   const [rows, setRows] = useState<AdminRow[]>([]);
   const [loading, setLoading] = useState(true);
   const bump = () => {
@@ -358,7 +371,61 @@ function AdminPanel({ me, flash }: { me: HubUser; flash: (m: string) => void }) 
         ))}
       </div>
       <p className="hint">العملاء وحساباتهم محفوظة سحابيًا في Firebase.</p>
+      <TrendsEditor trends={trends} onSave={onSaveTrends} />
     </section>
+  );
+}
+
+const contentTypeMeta: Record<ContentType, { label: string; icon: string }> = {
+  reel: { label: "ريلز", icon: "🎬" },
+  story: { label: "استوري", icon: "📱" },
+  video: { label: "مقطع", icon: "▶️" },
+  photo: { label: "صورة", icon: "🖼️" },
+  text: { label: "منشور نصي", icon: "📝" },
+};
+const CONTENT_TYPE_ORDER: ContentType[] = ["reel", "story", "video", "photo", "text"];
+const TREND_CATEGORIES: TrendCategory[] = ["hashtag", "idea", "music", "challenge"];
+
+/** Admin-only editor for the shared trends list (one trend per line). */
+function TrendsEditor({ trends, onSave }: {
+  trends: TrendItem[]; onSave: (items: TrendItem[]) => Promise<void>;
+}) {
+  const [draft, setDraft] = useState<Record<TrendCategory, string> | null>(null);
+  const [error, setError] = useState("");
+  const [saving, setSaving] = useState(false);
+  const value = draft ?? Object.fromEntries(TREND_CATEGORIES.map((c) => [
+    c, trends.filter((t) => t.category === c).map((t) => t.label).join("\n"),
+  ])) as Record<TrendCategory, string>;
+  const save = async () => {
+    if (saving) return;
+    setSaving(true); setError("");
+    try {
+      await onSave(TREND_CATEGORIES.flatMap((c) =>
+        value[c].split("\n").map((label) => ({ category: c, label }))));
+      setDraft(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "حصلت مشكلة، جرّب تاني");
+    } finally { setSaving(false); }
+  };
+  return (
+    <div className="form trends-editor">
+      <h3 className="list-title">🔥 تعديل التريندات</h3>
+      <p className="hint top-hint">
+        كل تريند في سطر لوحده. اللي تحفظه هنا يظهر لكل العملاء في خانة
+        التريندات على طول.
+      </p>
+      {TREND_CATEGORIES.map((c) => (
+        <label key={c} className="field-label">
+          {TREND_CATEGORY_ICON[c]} {TREND_CATEGORY_LABEL[c]}
+          <textarea rows={4} value={value[c]}
+            onChange={(e) => setDraft({ ...value, [c]: e.target.value })} />
+        </label>
+      ))}
+      {error && <p className="error">{error}</p>}
+      <button type="button" className="primary" onClick={save} disabled={saving}>
+        {saving ? "بيتحفظ…" : "حفظ التريندات ✅"}
+      </button>
+    </div>
   );
 }
 
@@ -376,16 +443,18 @@ function formatWhen(iso: string | null): string {
   });
 }
 
-function OrdersPanel({ accounts, orders, onSave, onDelete }: {
+function OrdersPanel({ accounts, orders, trends, onSave, onDelete }: {
   accounts: HubAccount[];
   orders: HubOrder[];
-  onSave: (
-    input: { text: string; platform: Platform; accountId: string; accountName: string; mode: OrderMode; scheduledAt: string | null },
-    existing?: HubOrder
-  ) => Promise<void>;
+  trends: TrendItem[];
+  onSave: (input: OrderInput, existing?: HubOrder) => Promise<void>;
   onDelete: (order: HubOrder) => Promise<void>;
 }) {
   const [text, setText] = useState("");
+  const [contentType, setContentType] = useState<ContentType>("reel");
+  const [mediaUrl, setMediaUrl] = useState("");
+  const [pickedTrends, setPickedTrends] = useState<string[]>([]);
+  const [trendCat, setTrendCat] = useState<TrendCategory | "all">("all");
   const [accountId, setAccountId] = useState("");
   const [mode, setMode] = useState<OrderMode>("now");
   const [when, setWhen] = useState("");
@@ -396,13 +465,20 @@ function OrdersPanel({ accounts, orders, onSave, onDelete }: {
   const selected = accounts.find((a) => a.id === accountId) ?? accounts[0];
 
   const reset = () => {
-    setText(""); setAccountId(""); setMode("now"); setWhen("");
+    setText(""); setContentType("reel"); setMediaUrl(""); setPickedTrends([]);
+    setAccountId(""); setMode("now"); setWhen("");
     setEditing(null); setError("");
   };
+  const toggleTrend = (label: string) =>
+    setPickedTrends((cur) => cur.includes(label)
+      ? cur.filter((x) => x !== label) : [...cur, label]);
 
   const startEdit = (order: HubOrder) => {
     setEditing(order);
     setText(order.text);
+    setContentType(order.contentType);
+    setMediaUrl(order.mediaUrl);
+    setPickedTrends(order.trends);
     setAccountId(order.accountId);
     setMode(order.mode);
     setWhen(order.scheduledAt ? order.scheduledAt.slice(0, 16) : "");
@@ -417,6 +493,9 @@ function OrdersPanel({ accounts, orders, onSave, onDelete }: {
     try {
       await onSave({
         text,
+        contentType,
+        mediaUrl,
+        trends: pickedTrends,
         platform: selected.platform,
         accountId: selected.id,
         accountName: selected.name,
@@ -433,14 +512,59 @@ function OrdersPanel({ accounts, orders, onSave, onDelete }: {
     <section className="panel" aria-label="الأوامر والجدولة">
       <h2>📝 الأوامر والجدولة</h2>
       <p className="hint top-hint">
-        اكتب الأمر أو المنشور، اختار الحساب، وحدد ينشر إمتى.
+        اختار نوع المحتوى (ريلز / استوري / مقطع / صورة / منشور)،
+        وضيف التريندات بضغطة، واختار الحساب وموعد النشر.
         الأوامر بتتحفظ سحابيًا على طول، وتنفيذ النشر على المنصة بيبدأ
         بعد اعتماد الربط الرسمي لكل منصة — مش هنقول إنه اتنشر قبل كده.
       </p>
 
       <div className="form">
+        <span className="field-label">نوع المحتوى</span>
+        <div className="type-row" role="group" aria-label="نوع المحتوى">
+          {CONTENT_TYPE_ORDER.map((ct) => (
+            <button key={ct} type="button"
+              className={contentType === ct ? "mode active" : "mode"}
+              onClick={() => setContentType(ct)}>
+              {contentTypeMeta[ct].icon} {contentTypeMeta[ct].label}
+            </button>
+          ))}
+        </div>
         <textarea value={text} onChange={(e) => setText(e.target.value)}
-          placeholder="اكتب الأمر أو نص المنشور هنا…" rows={3} maxLength={2000} />
+          placeholder={contentType === "text"
+            ? "اكتب الأمر أو نص المنشور هنا…"
+            : "اكتب الكابشن أو وصف المحتوى هنا…"}
+          rows={3} maxLength={2000} />
+        {contentType !== "text" && (
+          <input value={mediaUrl} onChange={(e) => setMediaUrl(e.target.value)}
+            placeholder={`رابط الميديا (اختياري) — الصق رابط ${contentTypeMeta[contentType].label} هنا`}
+            dir="ltr" maxLength={1000} inputMode="url" />
+        )}
+        <span className="field-label">
+          🔥 التريندات{pickedTrends.length ? ` — اخترت ${pickedTrends.length}` : " — دوس على اللي يعجبك"}
+        </span>
+        <div className="type-row trend-cats" role="group" aria-label="تصنيف التريندات">
+          <button type="button" className={trendCat === "all" ? "mode active" : "mode"}
+            onClick={() => setTrendCat("all")}>الكل</button>
+          {TREND_CATEGORIES.map((c) => (
+            <button key={c} type="button"
+              className={trendCat === c ? "mode active" : "mode"}
+              onClick={() => setTrendCat(c)}>
+              {TREND_CATEGORY_ICON[c]} {TREND_CATEGORY_LABEL[c]}
+            </button>
+          ))}
+        </div>
+        <div className="trend-chips">
+          {trends
+            .filter((t) => trendCat === "all" || t.category === trendCat)
+            .map((t) => (
+              <button key={`${t.category}:${t.label}`} type="button"
+                className={pickedTrends.includes(t.label) ? "trend-chip active" : "trend-chip"}
+                onClick={() => toggleTrend(t.label)}>
+                {TREND_CATEGORY_ICON[t.category]} {t.label}
+                {pickedTrends.includes(t.label) ? " ✅" : ""}
+              </button>
+            ))}
+        </div>
         {accounts.length === 0 ? (
           <p className="error">لسه معندكش حسابات مفعّلة — ضيف حساب من تبويب «حساباتي» الأول.</p>
         ) : (
@@ -487,7 +611,21 @@ function OrdersPanel({ accounts, orders, onSave, onDelete }: {
           <div className="slot filled" key={order.id}>
             <span className="slot-info">
               <b className="slot-name order-text">{order.text}</b>
-              <small>{meta[order.platform]?.label ?? order.platform} — {order.accountName}</small>
+              <small>
+                {contentTypeMeta[order.contentType].icon} {contentTypeMeta[order.contentType].label}
+                {" — "}{meta[order.platform]?.label ?? order.platform} — {order.accountName}
+              </small>
+              {order.trends.length > 0 && (
+                <span className="trend-chips small">
+                  {order.trends.map((label) => (
+                    <span key={label} className="trend-chip active static">{label}</span>
+                  ))}
+                </span>
+              )}
+              {order.mediaUrl && (
+                <a className="mini open" href={order.mediaUrl}
+                  target="_blank" rel="noreferrer">فتح الميديا ↗</a>
+              )}
               {order.mode === "scheduled" && order.scheduledAt && (
                 <small>الموعد: {formatWhen(order.scheduledAt)}</small>
               )}

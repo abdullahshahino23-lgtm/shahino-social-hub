@@ -110,6 +110,15 @@ service cloud.firestore {
           && request.resource.data.targetAccountId is string
           && request.resource.data.targetAccountId.size() >= 1
           && request.resource.data.targetAccountId.size() <= 200
+          && (!('contentType' in request.resource.data)
+              || request.resource.data.contentType in
+                ['reel','story','video','photo','text'])
+          && (!('mediaUrl' in request.resource.data)
+              || (request.resource.data.mediaUrl is string
+                  && request.resource.data.mediaUrl.size() <= 1000))
+          && (!('trends' in request.resource.data)
+              || (request.resource.data.trends is list
+                  && request.resource.data.trends.size() <= 20))
           && !request.resource.data.keys().hasAny(['accessToken','refreshToken','token','secret']);
       }
 
@@ -167,6 +176,13 @@ service cloud.firestore {
           && request.resource.data.clientId == clientId;
         allow update, delete: if isPlatformAdmin();
       }
+    }
+
+    // Shared trends list: every signed-in client reads it, only the
+    // platform admin edits it (from the admin panel).
+    match /config/trends {
+      allow read: if signedIn();
+      allow create, update, delete: if isPlatformAdmin();
     }
 
     match /subscriptions/{subscriptionId} {
