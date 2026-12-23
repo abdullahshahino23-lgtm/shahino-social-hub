@@ -31,6 +31,63 @@ function accountUrl(a: HubAccount): string {
   return meta[a.platform].base ? meta[a.platform].base + handle : "https://" + handle;
 }
 
+type InstallPromptEvent = Event & {
+  prompt: () => Promise<void>;
+  userChoice: Promise<{ outcome: string }>;
+};
+
+function InstallBanner() {
+  const [promptEvent, setPromptEvent] = useState<InstallPromptEvent | null>(null);
+  const [dismissed, setDismissed] = useState(
+    () => localStorage.getItem("hub-install-dismissed") === "1"
+  );
+  const standalone =
+    window.matchMedia("(display-mode: standalone)").matches ||
+    (navigator as { standalone?: boolean }).standalone === true;
+  const isIOS = /iphone|ipad|ipod/i.test(navigator.userAgent);
+
+  useEffect(() => {
+    const onPrompt = (e: Event) => { e.preventDefault(); setPromptEvent(e as InstallPromptEvent); };
+    const onInstalled = () => setPromptEvent(null);
+    window.addEventListener("beforeinstallprompt", onPrompt);
+    window.addEventListener("appinstalled", onInstalled);
+    return () => {
+      window.removeEventListener("beforeinstallprompt", onPrompt);
+      window.removeEventListener("appinstalled", onInstalled);
+    };
+  }, []);
+
+  if (standalone || dismissed) return null;
+  if (!promptEvent && !isIOS) return null;
+
+  const dismiss = () => {
+    localStorage.setItem("hub-install-dismissed", "1");
+    setDismissed(true);
+  };
+  const install = async () => {
+    if (!promptEvent) return;
+    await promptEvent.prompt();
+    const choice = await promptEvent.userChoice.catch(() => null);
+    if (choice?.outcome === "accepted") setPromptEvent(null);
+  };
+
+  return (
+    <section className="install-banner" aria-label="تثبيت التطبيق">
+      <img src="./icons/icon-192.svg" alt="" width={52} height={52} />
+      <div className="install-text">
+        <strong>ثبّت SHAHINO SOCIAL HUB</strong>
+        <span>{isIOS && !promptEvent
+          ? "دوس زر المشاركة ⬆️ وبعدين «إضافة إلى الشاشة الرئيسية»"
+          : "يظهر بأيقونته على شاشة موبايلك ويفتح زي التطبيقات"}</span>
+      </div>
+      {promptEvent && (
+        <button type="button" className="install-btn" onClick={install}>📲 تثبيت</button>
+      )}
+      <button type="button" className="install-close" onClick={dismiss} aria-label="إغلاق">✕</button>
+    </section>
+  );
+}
+
 export default function App() {
   const [user, setUser] = useState<HubUser | null>(null);
   const [authReady, setAuthReady] = useState(false);
@@ -90,6 +147,7 @@ export default function App() {
         <span className="chip">شغال ✅</span>
       </header>
 
+      <InstallBanner />
       <div className="userbar">
         <span>أهلًا {user.name}{user.role === "admin" ? " (المدير الرئيسي)" : ""}</span>
         <span className="userbar-btns">
@@ -219,6 +277,7 @@ function AuthScreen({ visits, onDone }: { visits: number; onDone: (u: HubUser) =
         <h1>SHAHINO SOCIAL HUB</h1>
         <span className="chip">شغال ✅</span>
       </header>
+      <InstallBanner />
       <p className="hint top-hint">
         منصتك لإدارة حساباتك: 6 منصات × 5 حسابات = 30 حساباً،
         وكل حساب بتضيفه بيتفعّل على طول.

@@ -86,3 +86,12 @@ h1{font-size:clamp(19px,4.5vw,30px);margin:0;letter-spacing:.5px}
 .trends-editor{margin-top:18px;border-top:1px solid #2b2b2b;padding-top:6px}
 .trends-editor .field-label{display:grid;gap:7px}
 .slot-info .mini.open{align-self:flex-start;margin-top:5px}
+.install-banner{display:flex;align-items:center;gap:12px;background:#141c2e;border:2px solid #f5c518;
+  border-radius:18px;padding:14px;margin-bottom:16px}
+.install-banner img{border-radius:12px;flex:none}
+.install-text{display:flex;flex-direction:column;gap:2px;flex:1;min-width:0}
+.install-text strong{font-size:16px}
+.install-text span{color:#c9c9c9;font-size:13px;line-height:1.7}
+.install-btn{background:#22c55e;color:#04150a;border:0;border-radius:12px;padding:13px 18px;
+  font-family:inherit;font-size:16px;font-weight:800;cursor:pointer;white-space:nowrap}
+.install-close{background:none;border:0;color:#9a9a9a;font-size:17px;cursor:pointer;padding:6px;flex:none}
