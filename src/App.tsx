@@ -537,7 +537,7 @@ function OrdersPanel({ accounts, orders, trends, onSave, onDelete }: {
         {contentType !== "text" && (
           <input value={mediaUrl} onChange={(e) => setMediaUrl(e.target.value)}
             placeholder={`رابط الميديا (اختياري) — الصق رابط ${contentTypeMeta[contentType].label} هنا`}
-            dir="ltr" maxLength={1000} inputMode="url" />
+            dir="ltr" style={{ textAlign: "right" }} maxLength={1000} inputMode="url" />
         )}
         <span className="field-label">
           🔥 التريندات{pickedTrends.length ? ` — اخترت ${pickedTrends.length}` : " — دوس على اللي يعجبك"}
