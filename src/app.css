@@ -282,3 +282,13 @@ body{margin:0;min-width:320px;color:#fff;font-family:'Cairo',system-ui,sans-seri
 @media(min-width:700px) and (orientation:landscape){
   .shell{max-width:1080px}
 }
+/* ===== Assistant + schedule ===== */
+.caption-card{align-items:flex-start}
+.caption-text{white-space:pre-wrap;word-break:break-word;line-height:1.9;font-size:15px}
+.schedule-overview{margin-bottom:18px}
+.schedule-alert{background:rgba(69,45,3,.6);color:#fbbf24;border:1.5px solid rgba(245,158,11,.65);
+  border-radius:14px;padding:13px 15px;font-weight:800;line-height:1.9;
+  box-shadow:0 0 16px rgba(245,158,11,.35)}
+.schedule-empty{margin-bottom:16px}
+.bottom-nav{grid-template-columns:1fr 1fr 72px 1fr 1fr 1fr;width:min(680px,calc(100% - 18px))}
+@media(max-width:420px){.nav-item small{font-size:11.5px}.nav-item span{font-size:20px}}

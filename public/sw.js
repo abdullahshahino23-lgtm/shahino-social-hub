@@ -1,5 +1,5 @@
 /* SHAHINO SOCIAL HUB service worker — auto-update, never stale HTML. */
-const VERSION = "shahino-hub-v2";
+const VERSION = "shahino-hub-v3";
 const CACHE = VERSION;
 
 self.addEventListener("install", (event) => {

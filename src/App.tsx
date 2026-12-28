@@ -13,6 +13,10 @@ import {
   DEFAULT_TRENDS, TREND_CATEGORY_ICON, TREND_CATEGORY_LABEL,
   type TrendCategory, type TrendItem,
 } from "./trends";
+import {
+  FIELD_LABEL, GOAL_LABEL, REPLY_TEMPLATES, generateAssistant,
+  type AssistantField, type AssistantGoal,
+} from "./assistant";
 import "./app.css";
 
 const meta: Record<Platform, { label: string; ar: string; icon: string; main: boolean; base: string; color: string }> = {
@@ -134,7 +138,7 @@ export default function App() {
   const [orders, setOrders] = useState<HubOrder[]>([]);
   const [adAccounts, setAdAccounts] = useState<HubAdAccount[]>([]);
   const [trends, setTrends] = useState<TrendItem[]>(DEFAULT_TRENDS);
-  const [tab, setTab] = useState<"accounts" | "orders" | "ads" | "settings">("accounts");
+  const [tab, setTab] = useState<"accounts" | "orders" | "ads" | "settings" | "assistant">("accounts");
   const [showAdmin, setShowAdmin] = useState(false);
   const [toast, setToast] = useState("");
   const [query, setQuery] = useState("");
@@ -142,6 +146,7 @@ export default function App() {
   const [showFilters, setShowFilters] = useState(false);
   const [adding, setAdding] = useState(false);
   const [menuFor, setMenuFor] = useState<string | null>(null);
+  const [scheduleDraft, setScheduleDraft] = useState<{ text: string; key: number } | null>(null);
 
   useEffect(() => { countVisit().then(setVisits).catch(() => {}); }, []);
   useEffect(() => {
@@ -204,7 +209,7 @@ export default function App() {
       <Hero user={user} pending={pending}
         onAvatar={() => setTab("settings")}
         onBell={() => {
-          if (pending) { setTab("orders"); flash(`عندك ${pending} أمر بانتظار الربط الرسمي`); }
+          if (pending) { setTab("orders"); flash(`عندك ${pending} منشور في الجدولة بانتظار الربط الرسمي`); }
           else flash("مفيش إشعارات جديدة");
         }} />
 
@@ -361,6 +366,8 @@ export default function App() {
 
       {tab === "orders" && (
         <OrdersPanel
+          key={scheduleDraft?.key ?? 0}
+          initialText={scheduleDraft?.text ?? ""}
           accounts={accounts}
           orders={orders}
           trends={trends}
@@ -381,6 +388,17 @@ export default function App() {
             flash("اتحفظ الحساب الإعلاني ✅");
           }}
           onDelete={async (id) => { await deleteAdAccount(user.id, id); flash("اتحذف الحساب الإعلاني"); }}
+        />
+      )}
+
+      {tab === "assistant" && (
+        <AssistantPanel
+          flash={flash}
+          onSchedule={(text) => {
+            setScheduleDraft({ text, key: Date.now() });
+            setTab("orders");
+            flash("اتنقل المنشور لقسم الجدولة 📅");
+          }}
         />
       )}
 
@@ -441,7 +459,11 @@ export default function App() {
           onClick={() => setAdding(true)}>+</button>
         <button type="button" className={tab === "orders" ? "nav-item active" : "nav-item"}
           onClick={() => setTab("orders")}>
-          <span aria-hidden="true">👥</span><small>الأوامر</small>
+          <span aria-hidden="true">📅</span><small>الجدولة</small>
+        </button>
+        <button type="button" className={tab === "assistant" ? "nav-item active" : "nav-item"}
+          onClick={() => setTab("assistant")}>
+          <span aria-hidden="true">🤖</span><small>المساعد</small>
         </button>
         <button type="button"
           className={tab === "settings" || tab === "ads" ? "nav-item active" : "nav-item"}
@@ -765,20 +787,21 @@ function formatWhen(iso: string | null): string {
   });
 }
 
-function OrdersPanel({ accounts, orders, trends, onSave, onDelete }: {
+function OrdersPanel({ accounts, orders, trends, onSave, onDelete, initialText = "" }: {
+  initialText?: string;
   accounts: HubAccount[];
   orders: HubOrder[];
   trends: TrendItem[];
   onSave: (input: OrderInput, existing?: HubOrder) => Promise<void>;
   onDelete: (order: HubOrder) => Promise<void>;
 }) {
-  const [text, setText] = useState("");
+  const [text, setText] = useState(initialText);
   const [contentType, setContentType] = useState<ContentType>("reel");
   const [mediaUrl, setMediaUrl] = useState("");
   const [pickedTrends, setPickedTrends] = useState<string[]>([]);
   const [trendCat, setTrendCat] = useState<TrendCategory | "all">("all");
   const [accountId, setAccountId] = useState("");
-  const [mode, setMode] = useState<OrderMode>("now");
+  const [mode, setMode] = useState<OrderMode>(initialText ? "scheduled" : "now");
   const [when, setWhen] = useState("");
   const [editing, setEditing] = useState<HubOrder | null>(null);
   const [error, setError] = useState("");
@@ -831,14 +854,54 @@ function OrdersPanel({ accounts, orders, trends, onSave, onDelete }: {
   };
 
   return (
-    <section className="panel" aria-label="الأوامر والجدولة">
-      <h2>📝 الأوامر والجدولة</h2>
+    <section className="panel" aria-label="الجدولة والأوامر">
+      <h2>📅 الجدولة والأوامر</h2>
       <p className="hint top-hint">
         اختار نوع المحتوى (ريلز / استوري / مقطع / صورة / منشور)،
         وضيف التريندات بضغطة، واختار الحساب وموعد النشر.
         الأوامر بتتحفظ سحابيًا على طول، وتنفيذ النشر على المنصة بيبدأ
         بعد اعتماد الربط الرسمي لكل منصة — مش هنقول إنه اتنشر قبل كده.
       </p>
+
+      {(() => {
+        const scheduled = orders
+          .filter((o) => o.mode === "scheduled" && o.scheduledAt)
+          .sort((a, b) => (a.scheduledAt ?? "").localeCompare(b.scheduledAt ?? ""));
+        const nowMs = Date.now();
+        const soon = scheduled.filter((o) => {
+          const t = new Date(o.scheduledAt as string).getTime();
+          return t - nowMs <= 24 * 3600 * 1000;
+        });
+        if (!scheduled.length) return (
+          <p className="hint schedule-empty">📅 مفيش منشورات مجدولة لسه — اختار «مجدول» تحت وحدد التاريخ والوقت.</p>
+        );
+        return (
+          <div className="schedule-overview">
+            <h3 className="list-title">🗓️ القادم في جدولتك ({scheduled.length})</h3>
+            {soon.length > 0 && (
+              <p className="schedule-alert">
+                ⏰ تنبيه: عندك {soon.length} منشور موعده خلال 24 ساعة أو فات موعده —
+                التنفيذ الفعلي على المنصة بانتظار الربط الرسمي، فجهّزه للنشر اليدوي في موعده.
+              </p>
+            )}
+            <div className="slots">
+              {scheduled.map((o) => (
+                <div className="slot filled" key={o.id}>
+                  <span className="slot-info">
+                    <b className="slot-name order-text">{o.text}</b>
+                    <small>
+                      {contentTypeMeta[o.contentType].icon} {contentTypeMeta[o.contentType].label}
+                      {" — "}{meta[o.platform]?.label ?? o.platform} — {o.accountName}
+                    </small>
+                    <small>🕐 {formatWhen(o.scheduledAt)}</small>
+                  </span>
+                  <span className="badge warn">مجدول — بانتظار الربط الرسمي</span>
+                </div>
+              ))}
+            </div>
+          </div>
+        );
+      })()}
 
       <div className="form">
         <span className="field-label">نوع المحتوى</span>
@@ -1043,6 +1106,135 @@ function AdsPanel({ adAccounts, onSave, onDelete }: {
                 حذف
               </button>
             </span>
+          </div>
+        ))}
+      </div>
+    </section>
+  );
+}
+
+function AssistantPanel({ flash, onSchedule }: {
+  flash: (m: string) => void;
+  onSchedule: (text: string) => void;
+}) {
+  const [field, setField] = useState<AssistantField>("restaurants");
+  const [goal, setGoal] = useState<AssistantGoal>("sell");
+  const [platform, setPlatform] = useState<Platform>("instagram");
+  const [topic, setTopic] = useState("");
+  const [result, setResult] = useState<ReturnType<typeof generateAssistant> | null>(null);
+
+  const copy = async (text: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      flash("اتنسخ ✅");
+    } catch {
+      flash("انسخه يدويًا من النص الظاهر");
+    }
+  };
+
+  return (
+    <section className="panel" aria-label="المساعد">
+      <h2>🤖 المساعد</h2>
+      <p className="hint top-hint">
+        مساعد قوالب ذكية محلية: بيولّد لك كابشنات وهاشتاجات وأفكار محتوى
+        وخطة نشر أسبوعية وردود جاهزة من مكتبة عربية مكتوبة بعناية،
+        بالكامل داخل جهازك ومن غير ما بياناتك تروح لأي خدمة خارجية.
+        الربط بذكاء اصطناعي رسمي بييجي لاحقًا بمفتاح صاحب النظام.
+      </p>
+
+      <div className="form">
+        <span className="field-label">مجال شغلك</span>
+        <div className="filter-chips">
+          {(Object.keys(FIELD_LABEL) as AssistantField[]).map((f) => (
+            <button key={f} type="button"
+              className={field === f ? "fchip active" : "fchip"}
+              onClick={() => setField(f)}>{FIELD_LABEL[f]}</button>
+          ))}
+        </div>
+        <span className="field-label">هدف المنشور</span>
+        <div className="filter-chips">
+          {(Object.keys(GOAL_LABEL) as AssistantGoal[]).map((g) => (
+            <button key={g} type="button"
+              className={goal === g ? "fchip active" : "fchip"}
+              onClick={() => setGoal(g)}>{GOAL_LABEL[g]}</button>
+          ))}
+        </div>
+        <span className="field-label">المنصة</span>
+        <div className="filter-chips">
+          {PLATFORMS.map((p) => (
+            <button key={p} type="button"
+              className={platform === p ? "fchip active" : "fchip"}
+              onClick={() => setPlatform(p)}>{meta[p].ar}</button>
+          ))}
+        </div>
+        <input value={topic} onChange={(e) => setTopic(e.target.value)}
+          placeholder="المنتج أو الخدمة أو موضوع المنشور (مثال: بيتزا الفرن الحجري)"
+          maxLength={120} />
+        <button type="button" className="primary"
+          onClick={() => setResult(generateAssistant({ field, goal, platform, topic }))}>
+          ✨ ولّد اقتراحات
+        </button>
+      </div>
+
+      {result && (<>
+        <h3 className="list-title">✍️ كابشنات مقترحة</h3>
+        <div className="slots">
+          {result.captions.map((caption, i) => (
+            <div className="slot filled caption-card" key={i}>
+              <span className="slot-info">
+                <span className="caption-text">{caption}</span>
+              </span>
+              <span className="row-btns">
+                <button type="button" className="mini" onClick={() => copy(caption)}>نسخ</button>
+                <button type="button" className="mini open"
+                  onClick={() => onSchedule(caption)}>📅 جدولة هذا المنشور</button>
+              </span>
+            </div>
+          ))}
+        </div>
+
+        <h3 className="list-title"># هاشتاجات مجالك</h3>
+        <div className="trend-chips">
+          {result.hashtags.map((tag) => (
+            <button key={tag} type="button" className="trend-chip"
+              onClick={() => copy(tag)}>{tag}</button>
+          ))}
+        </div>
+        <p className="hint">دوس على أي هاشتاج لنسخه.</p>
+
+        <h3 className="list-title">💡 أفكار محتوى لمجالك</h3>
+        <div className="slots">
+          {result.ideas.map((idea) => (
+            <div className="slot filled" key={idea}>
+              <span className="slot-info"><b className="slot-name">{idea}</b></span>
+              <button type="button" className="mini open"
+                onClick={() => onSchedule(idea)}>📅 جدولة</button>
+            </div>
+          ))}
+        </div>
+
+        <h3 className="list-title">🗓️ خطة نشر أسبوعية مقترحة</h3>
+        <div className="slots">
+          {result.weekPlan.map((d) => (
+            <div className="slot filled" key={d.day}>
+              <span className="slot-info">
+                <b className="slot-name">{d.day} — {d.type}</b>
+                <small>{d.idea}</small>
+              </span>
+            </div>
+          ))}
+        </div>
+      </>)}
+
+      <h3 className="list-title">💬 ردود مقترحة جاهزة</h3>
+      <div className="slots">
+        {REPLY_TEMPLATES.map((r) => (
+          <div className="slot filled caption-card" key={r.title}>
+            <span className="slot-info">
+              <b className="slot-name">{r.title}</b>
+              <span className="caption-text">{r.text}</span>
+            </span>
+            <button type="button" className="mini" onClick={() => copy(r.text)}>نسخ</button>
           </div>
         ))}
       </div>
