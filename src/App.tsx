@@ -15,13 +15,13 @@ import {
 } from "./trends";
 import "./app.css";
 
-const meta: Record<Platform, { label: string; icon: string; main: boolean; base: string }> = {
-  snapchat: { label: "Snapchat", icon: "◉", main: true, base: "https://www.snapchat.com/add/" },
-  tiktok: { label: "TikTok", icon: "♪", main: true, base: "https://www.tiktok.com/@" },
-  instagram: { label: "Instagram", icon: "◎", main: true, base: "https://www.instagram.com/" },
-  facebook: { label: "Facebook", icon: "f", main: false, base: "https://www.facebook.com/" },
-  youtube: { label: "YouTube", icon: "▷", main: false, base: "https://www.youtube.com/@" },
-  other: { label: "منصات أخرى", icon: "@", main: false, base: "" },
+const meta: Record<Platform, { label: string; ar: string; icon: string; main: boolean; base: string; color: string }> = {
+  snapchat: { label: "Snapchat", ar: "سناب شات", icon: "👻", main: true, base: "https://www.snapchat.com/add/", color: "#f5d90a" },
+  tiktok: { label: "TikTok", ar: "تيك توك", icon: "♪", main: true, base: "https://www.tiktok.com/@", color: "#fe2c55" },
+  instagram: { label: "Instagram", ar: "إنستغرام", icon: "◎", main: true, base: "https://www.instagram.com/", color: "#e1306c" },
+  facebook: { label: "Facebook", ar: "فيسبوك", icon: "f", main: false, base: "https://www.facebook.com/", color: "#1877f2" },
+  youtube: { label: "YouTube", ar: "يوتيوب", icon: "▶", main: false, base: "https://www.youtube.com/@", color: "#ff0033" },
+  other: { label: "منصات أخرى", ar: "منصة أخرى", icon: "@", main: false, base: "", color: "#8b5cf6" },
 };
 
 function accountUrl(a: HubAccount): string {
@@ -88,6 +88,43 @@ function InstallBanner() {
   );
 }
 
+function WindowsLogo() {
+  return (
+    <span className="win-logo" aria-hidden="true">
+      <i className="wl a" /><i className="wl b" /><i className="wl c" /><i className="wl d" />
+    </span>
+  );
+}
+
+function Hero({ user, pending, onBell, onAvatar }: {
+  user?: HubUser | null; pending?: number;
+  onBell?: () => void; onAvatar?: () => void;
+}) {
+  return (
+    <header className="hero">
+      <WindowsLogo />
+      <div className="hero-title">
+        <h1>SHAHINO <span>SOCIAL HUB</span></h1>
+        <p>كل حساب في نافذة لوحده</p>
+      </div>
+      {user && (
+        <div className="hero-actions">
+          <button type="button" className="round-btn" onClick={onAvatar}
+            aria-label="حسابي والإعدادات">
+            <span className="avatar">{(user.name || "ش").trim().charAt(0)}</span>
+            <i className="online-dot" />
+          </button>
+          <button type="button" className="round-btn" onClick={onBell}
+            aria-label="الإشعارات">
+            <span aria-hidden="true">🔔</span>
+            {!!pending && <i className="bell-dot" />}
+          </button>
+        </div>
+      )}
+    </header>
+  );
+}
+
 export default function App() {
   const [user, setUser] = useState<HubUser | null>(null);
   const [authReady, setAuthReady] = useState(false);
@@ -97,9 +134,14 @@ export default function App() {
   const [orders, setOrders] = useState<HubOrder[]>([]);
   const [adAccounts, setAdAccounts] = useState<HubAdAccount[]>([]);
   const [trends, setTrends] = useState<TrendItem[]>(DEFAULT_TRENDS);
-  const [tab, setTab] = useState<"accounts" | "orders" | "ads">("accounts");
+  const [tab, setTab] = useState<"accounts" | "orders" | "ads" | "settings">("accounts");
   const [showAdmin, setShowAdmin] = useState(false);
   const [toast, setToast] = useState("");
+  const [query, setQuery] = useState("");
+  const [filter, setFilter] = useState<Platform | "all">("all");
+  const [showFilters, setShowFilters] = useState(false);
+  const [adding, setAdding] = useState(false);
+  const [menuFor, setMenuFor] = useState<string | null>(null);
 
   useEffect(() => { countVisit().then(setVisits).catch(() => {}); }, []);
   useEffect(() => {
@@ -125,56 +167,197 @@ export default function App() {
     return m;
   }, [accounts]);
 
+  const visibleAccounts = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return accounts.filter((a) =>
+      (filter === "all" || a.platform === filter) &&
+      (!q || a.name.toLowerCase().includes(q) || a.link.toLowerCase().includes(q) ||
+        meta[a.platform].label.toLowerCase().includes(q) || meta[a.platform].ar.includes(q)));
+  }, [accounts, query, filter]);
+
+  const activeWindows = PLATFORMS.filter((p) => filled[p] > 0).length;
+  const pending = orders.filter((o) => o.status !== "draft").length;
+
   if (!authReady) return (
     <main className="shell" dir="rtl">
-      <header className="topbar"><h1>SHAHINO SOCIAL HUB</h1><span className="chip">شغال ✅</span></header>
-      <p className="hint top-hint">لحظة، بنجهز حسابك…</p>
+      <Hero />
+      <p className="hint top-hint center">لحظة، بنجهز حسابك…</p>
     </main>
   );
   if (!user) return <AuthScreen visits={visits} onDone={setUser} />;
   if (user.status === "suspended") return (
     <main className="shell" dir="rtl">
-      <header className="topbar"><h1>SHAHINO SOCIAL HUB</h1></header>
-      <p className="hint top-hint">الحساب موقوف، تواصل مع الإدارة.</p>
-      <button type="button" className="primary" onClick={() => { logout(); setUser(null); }}>تسجيل خروج</button>
+      <Hero user={user} />
+      <p className="hint top-hint center">الحساب موقوف، تواصل مع الإدارة.</p>
+      <button type="button" className="primary full" onClick={() => { logout(); setUser(null); }}>تسجيل خروج</button>
     </main>
   );
 
+  const goHome = () => { setTab("accounts"); window.scrollTo({ top: 0, behavior: "smooth" }); };
+  const goWindows = () => {
+    setTab("accounts"); setQuery(""); setFilter("all");
+    setTimeout(() => document.getElementById("windows")?.scrollIntoView({ behavior: "smooth" }), 60);
+  };
+
   return (
     <main className="shell" dir="rtl">
-      <header className="topbar">
-        <h1>SHAHINO SOCIAL HUB</h1>
-        <span className="chip">شغال ✅</span>
-      </header>
+      <Hero user={user} pending={pending}
+        onAvatar={() => setTab("settings")}
+        onBell={() => {
+          if (pending) { setTab("orders"); flash(`عندك ${pending} أمر بانتظار الربط الرسمي`); }
+          else flash("مفيش إشعارات جديدة");
+        }} />
 
       <InstallBanner />
-      <div className="userbar">
-        <span>أهلًا {user.name}{user.role === "admin" ? " (المدير الرئيسي)" : ""}</span>
-        <span className="userbar-btns">
-          {user.role === "admin" && (
-            <button type="button" className="mini" onClick={() => setShowAdmin(!showAdmin)}>
-              {showAdmin ? "إغلاق لوحة المدير" : "لوحة المدير"}
-            </button>
-          )}
-          <button type="button" className="mini" onClick={() => { logout(); setUser(null); }}>
-            تسجيل خروج
+
+      {tab === "accounts" && (<>
+        <section className="stats" aria-label="إحصائيات حسابك">
+          <div className="stat">
+            <span className="stat-icon purple" aria-hidden="true">🪟</span>
+            <strong>{activeWindows}</strong><small>نافذة نشطة</small>
+          </div>
+          <div className="stat">
+            <span className="stat-icon teal" aria-hidden="true">👥</span>
+            <strong>{accounts.length}</strong><small>حساب من {PLATFORMS.length * SLOTS_PER_PLATFORM}</small>
+          </div>
+          <div className="stat">
+            <span className="stat-icon gold" aria-hidden="true">🛡️</span>
+            <strong>100%</strong><small>خصوصية تامة</small>
+          </div>
+        </section>
+
+        <div className="search-row">
+          <label className="search-box">
+            <span aria-hidden="true">🔍</span>
+            <input value={query} onChange={(e) => setQuery(e.target.value)}
+              placeholder="ابحث عن نافذة أو حساب..." aria-label="ابحث عن نافذة أو حساب" />
+            {query && (
+              <button type="button" className="search-clear" aria-label="مسح البحث"
+                onClick={() => setQuery("")}>✕</button>
+            )}
+          </label>
+          <button type="button" className={`filter-btn${showFilters ? " active" : ""}`}
+            aria-label="فلترة حسب المنصة" aria-expanded={showFilters}
+            onClick={() => setShowFilters(!showFilters)}>🎛️</button>
+        </div>
+        {showFilters && (
+          <div className="filter-chips" role="group" aria-label="فلترة حسب المنصة">
+            <button type="button" className={filter === "all" ? "fchip active" : "fchip"}
+              onClick={() => setFilter("all")}>الكل</button>
+            {PLATFORMS.map((p) => (
+              <button key={p} type="button"
+                className={filter === p ? "fchip active" : "fchip"}
+                onClick={() => setFilter(filter === p ? "all" : p)}>
+                {meta[p].ar} ({filled[p]})
+              </button>
+            ))}
+          </div>
+        )}
+
+        <div className="section-head" id="windows">
+          <h2>نوافذ الحسابات</h2>
+          <button type="button" className="show-all"
+            onClick={() => { setQuery(""); setFilter("all"); setShowFilters(false); }}>
+            عرض الكل ‹
           </button>
-        </span>
-      </div>
+        </div>
 
-      {showAdmin && user.role === "admin" && (
-        <AdminPanel me={user} flash={flash} trends={trends}
-          onSaveTrends={async (items) => { await saveTrends(items); flash("اتحفظت التريندات ✅"); }} />
-      )}
+        {visibleAccounts.length === 0 && accounts.length > 0 && (
+          <p className="hint center">مفيش حسابات مطابقة لبحثك — جرّب كلمة تانية أو دوس «عرض الكل».</p>
+        )}
+        {accounts.length === 0 && (
+          <p className="hint center">لسه معندكش نوافذ — دوس «إضافة نافذة جديدة» وضيف أول حساب، بيتفعّل فورًا.</p>
+        )}
 
-      <nav className="tabs" aria-label="أقسام المنصة">
-        <button type="button" className={tab === "accounts" ? "tab active" : "tab"}
-          onClick={() => setTab("accounts")}>👥 حساباتي</button>
-        <button type="button" className={tab === "orders" ? "tab active" : "tab"}
-          onClick={() => setTab("orders")}>📝 الأوامر والجدولة</button>
-        <button type="button" className={tab === "ads" ? "tab active" : "tab"}
-          onClick={() => setTab("ads")}>📣 TikTok Ads</button>
-      </nav>
+        <section className="win-grid" aria-label="نوافذ حساباتك">
+          {visibleAccounts.map((a, i) => {
+            const m = meta[a.platform];
+            return (
+              <article key={a.id} className="win-card"
+                style={{ "--pc": m.color } as React.CSSProperties}>
+                <div className="win-top">
+                  <span>نافذة {i + 1}</span>
+                  <span className="win-dots" aria-hidden="true"><i /><i /><i /></span>
+                  <button type="button" className="win-menu" aria-label={`خيارات حساب ${a.name}`}
+                    aria-expanded={menuFor === a.id}
+                    onClick={() => setMenuFor(menuFor === a.id ? null : a.id)}>•••</button>
+                </div>
+                <div className="win-body">
+                  <div className="win-text">
+                    <b>{m.ar}</b>
+                    <small dir="ltr">{a.link}</small>
+                    <small className="win-name">{a.name}</small>
+                  </div>
+                  <span className="platform-tile" aria-hidden="true">{m.icon}</span>
+                </div>
+                <div className="win-foot">
+                  <span className="live-badge"><i /> نشطة الآن</span>
+                  <a className="win-open" href={accountUrl(a)} target="_blank" rel="noreferrer"
+                    aria-label={`فتح حساب ${a.name}`}>‹</a>
+                </div>
+                {menuFor === a.id && (
+                  <div className="win-actions">
+                    <a className="mini open" href={accountUrl(a)} target="_blank" rel="noreferrer">فتح</a>
+                    <button type="button" className="mini" onClick={() => {
+                      setOpen(a.platform); setMenuFor(null);
+                      setTimeout(() => document.getElementById("platform-panel")
+                        ?.scrollIntoView({ behavior: "smooth" }), 60);
+                    }}>تعديل</button>
+                    <button type="button" className="mini danger" onClick={() => {
+                      if (confirm(`حذف حساب «${a.name}»؟`)) {
+                        deleteAccount(user.id, a.id)
+                          .then(() => flash("اتحذف الحساب")).catch(() => {});
+                        setMenuFor(null);
+                      }
+                    }}>حذف</button>
+                  </div>
+                )}
+              </article>
+            );
+          })}
+          <button type="button" className="add-card" onClick={() => setAdding(true)}>
+            <span className="add-plus" aria-hidden="true">+</span>
+            <b>إضافة نافذة جديدة</b>
+            <small>حساب جديد في نافذة منفصلة</small>
+          </button>
+        </section>
+
+        <div className="section-head">
+          <h2>المنصات</h2>
+          <span className="section-note">6 منصات × 5 حسابات</span>
+        </div>
+        <section className="platform-strip" aria-label="المنصات">
+          {PLATFORMS.map((platform) => {
+            const m = meta[platform];
+            const active = open === platform;
+            return (
+              <button type="button" key={platform}
+                className={`platform-chip${active ? " active" : ""}`}
+                style={{ "--pc": m.color } as React.CSSProperties}
+                onClick={() => setOpen(active ? null : platform)}
+                aria-expanded={active}>
+                <span className="platform-tile small" aria-hidden="true">{m.icon}</span>
+                <span className="platform-chip-name">{m.ar}</span>
+                <span className="platform-chip-count">{filled[platform]}<small>/{SLOTS_PER_PLATFORM}</small></span>
+              </button>
+            );
+          })}
+        </section>
+
+        {open && (
+          <div id="platform-panel">
+            <PlatformPanel
+              platform={open}
+              accounts={accounts.filter((a) => a.platform === open)}
+              onSave={async (slot, name, link) => {
+                await saveAccount(user.id, open, slot, name, link);
+                flash("اتفعّل الحساب ✅");
+              }}
+              onDelete={async (id) => { await deleteAccount(user.id, id); flash("اتحذف الحساب"); }}
+            />
+          </div>
+        )}
+      </>)}
 
       {tab === "orders" && (
         <OrdersPanel
@@ -201,52 +384,135 @@ export default function App() {
         />
       )}
 
-      {tab === "accounts" && (<>
-      <p className="hint top-hint">
-        دوس على أي منصة وضيف حساباتك — الحساب بيتفعّل فورًا أول ما تدوس حفظ،
-        وبياناتك محفوظة سحابيًا وتفتحها من أي جهاز.
-      </p>
-
-      <section className="grid" aria-label="المنصات">
-        {PLATFORMS.map((platform) => {
-          const m = meta[platform];
-          const active = open === platform;
-          return (
-            <button
-              type="button" key={platform}
-              className={`card${m.main ? " main" : ""}${active ? " active" : ""}`}
-              onClick={() => setOpen(active ? null : platform)}
-              aria-expanded={active}
-            >
-              <span className="icon" aria-hidden="true">{m.icon}</span>
-              <span className="name">{m.label}</span>
-              <span className="count">{filled[platform]}<small>/{SLOTS_PER_PLATFORM}</small></span>
-              <span className="unit">حسابات مفعّلة</span>
+      {tab === "settings" && (
+        <section className="panel" aria-label="الإعدادات">
+          <h2>⚙️ الإعدادات</h2>
+          <div className="slots">
+            <div className="slot filled">
+              <span className="slot-info">
+                <b className="slot-name">أهلًا {user.name}{user.role === "admin" ? " (المدير الرئيسي)" : ""}</b>
+                <small dir="ltr">{user.email}</small>
+                <small>حساباتك المفعّلة {accounts.length} من {PLATFORMS.length * SLOTS_PER_PLATFORM} — 👁 عدد الزوار: {visits}</small>
+              </span>
+            </div>
+          </div>
+          <div className="settings-btns">
+            <button type="button" className="mini" onClick={() => setTab("ads")}>
+              📣 إعلانات TikTok Ads
             </button>
-          );
-        })}
-      </section>
+            {user.role === "admin" && (
+              <button type="button" className="mini" onClick={() => setShowAdmin(!showAdmin)}>
+                {showAdmin ? "إغلاق لوحة المدير" : "👑 لوحة المدير"}
+              </button>
+            )}
+            <button type="button" className="mini danger"
+              onClick={() => { logout(); setUser(null); }}>
+              تسجيل خروج
+            </button>
+          </div>
+          {showAdmin && user.role === "admin" && (
+            <AdminPanel me={user} flash={flash} trends={trends}
+              onSaveTrends={async (items) => { await saveTrends(items); flash("اتحفظت التريندات ✅"); }} />
+          )}
+        </section>
+      )}
 
-      {open && (
-        <PlatformPanel
-          platform={open}
-          accounts={accounts.filter((a) => a.platform === open)}
-          onSave={async (slot, name, link) => {
-            await saveAccount(user.id, open, slot, name, link);
-            flash("اتفعّل الحساب ✅");
+      {adding && (
+        <AddAccountModal
+          accounts={accounts}
+          onClose={() => setAdding(false)}
+          onSave={async (platform, slot, name, link) => {
+            await saveAccount(user.id, platform, slot, name, link);
+            setAdding(false); setTab("accounts");
+            flash("اتفعّلت النافذة الجديدة ✅");
           }}
-          onDelete={async (id) => { await deleteAccount(user.id, id); flash("اتحذف الحساب"); }}
         />
       )}
 
-      <footer className="total">
-        <span>حساباتك المفعّلة {accounts.length} من {PLATFORMS.length * SLOTS_PER_PLATFORM}</span>
-        <strong>{accounts.length} حساباً</strong>
-      </footer>
-      </>)}
-      <p className="visits">👁 عدد الزوار: {visits}</p>
+      <nav className="bottom-nav" aria-label="التنقل الرئيسي">
+        <button type="button" className={tab === "accounts" ? "nav-item active" : "nav-item"}
+          onClick={goHome}>
+          <span aria-hidden="true">🏠</span><small>الرئيسية</small>
+        </button>
+        <button type="button" className="nav-item" onClick={goWindows}>
+          <span aria-hidden="true">🪟</span><small>النوافذ</small>
+        </button>
+        <button type="button" className="nav-plus" aria-label="إضافة نافذة جديدة"
+          onClick={() => setAdding(true)}>+</button>
+        <button type="button" className={tab === "orders" ? "nav-item active" : "nav-item"}
+          onClick={() => setTab("orders")}>
+          <span aria-hidden="true">👥</span><small>الأوامر</small>
+        </button>
+        <button type="button"
+          className={tab === "settings" || tab === "ads" ? "nav-item active" : "nav-item"}
+          onClick={() => setTab("settings")}>
+          <span aria-hidden="true">⚙️</span><small>الإعدادات</small>
+        </button>
+      </nav>
+
       {toast && <div className="toast" role="status">{toast}</div>}
     </main>
+  );
+}
+
+function AddAccountModal({ accounts, onClose, onSave }: {
+  accounts: HubAccount[];
+  onClose: () => void;
+  onSave: (platform: Platform, slot: number, name: string, link: string) => Promise<void>;
+}) {
+  const freeSlot = (p: Platform) => {
+    const used = new Set(accounts.filter((a) => a.platform === p).map((a) => a.slot));
+    for (let s = 1; s <= SLOTS_PER_PLATFORM; s++) if (!used.has(s)) return s;
+    return 0;
+  };
+  const firstFree = PLATFORMS.find((p) => freeSlot(p) > 0) ?? PLATFORMS[0];
+  const [platform, setPlatform] = useState<Platform>(firstFree);
+  const [name, setName] = useState("");
+  const [link, setLink] = useState("");
+  const [error, setError] = useState("");
+  const [saving, setSaving] = useState(false);
+  const slot = freeSlot(platform);
+
+  const save = async () => {
+    if (saving) return;
+    if (!slot) { setError("المنصة دي مليانة (5 حسابات) — اختار منصة تانية"); return; }
+    setSaving(true); setError("");
+    try { await onSave(platform, slot, name, link); }
+    catch (err) { setError(err instanceof Error ? err.message : "حصلت مشكلة"); }
+    finally { setSaving(false); }
+  };
+
+  return (
+    <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label="إضافة نافذة جديدة"
+      onClick={onClose}>
+      <div className="modal" onClick={(e) => e.stopPropagation()}>
+        <div className="modal-head">
+          <h2>إضافة نافذة جديدة</h2>
+          <button type="button" className="round-btn small" onClick={onClose}
+            aria-label="إغلاق">✕</button>
+        </div>
+        <p className="hint top-hint">حساب جديد في نافذة منفصلة — بيتفعّل فورًا أول ما تدوس حفظ.</p>
+        <div className="filter-chips">
+          {PLATFORMS.map((p) => (
+            <button key={p} type="button" disabled={!freeSlot(p)}
+              className={platform === p ? "fchip active" : "fchip"}
+              onClick={() => setPlatform(p)}>
+              {meta[p].ar}{freeSlot(p) ? "" : " (مليانة)"}
+            </button>
+          ))}
+        </div>
+        <div className="form">
+          <input value={name} onChange={(e) => setName(e.target.value)}
+            placeholder="اسم الحساب" autoFocus />
+          <input value={link} onChange={(e) => setLink(e.target.value)}
+            placeholder="الرابط أو اسم المستخدم" dir="ltr" />
+          {error && <p className="error">{error}</p>}
+          <button type="button" className="primary" onClick={save} disabled={saving || !slot}>
+            {saving ? "بيتحفظ…" : "حفظ وتفعيل فورًا ✅"}
+          </button>
+        </div>
+      </div>
+    </div>
   );
 }
 
@@ -273,10 +539,7 @@ function AuthScreen({ visits, onDone }: { visits: number; onDone: (u: HubUser) =
 
   return (
     <main className="shell" dir="rtl">
-      <header className="topbar">
-        <h1>SHAHINO SOCIAL HUB</h1>
-        <span className="chip">شغال ✅</span>
-      </header>
+      <Hero />
       <InstallBanner />
       <p className="hint top-hint">
         منصتك لإدارة حساباتك: 6 منصات × 5 حسابات = 30 حساباً،
