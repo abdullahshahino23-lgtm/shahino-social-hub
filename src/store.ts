@@ -447,6 +447,129 @@ export async function deleteAdAccount(userId: string, id: string): Promise<void>
   await deleteDoc(doc(db, "clients", userId, "adAccounts", id));
 }
 
+// ---- Editing (montage / CapCut) requests ----
+// Requests live in clients/{uid}/media (the existing rules already
+// allow the owner and the platform admin to read/update it, so no
+// rules change is needed). Status is managed by the admin only in
+// the UI; the client sees new / in-progress / ready honestly.
+export type EditingStatus = "new" | "in_progress" | "ready";
+export interface EditingRequest {
+  id: string;
+  clientId: string;
+  clientName: string;
+  clientEmail: string;
+  service: string;      // مونتاج / قالب كاب كات / مونتاج كاب كات
+  videoType: string;    // ريلز / تيك توك / إعلان / منيو / منتج
+  rawUrl: string;
+  length: string;
+  script: string;
+  style: string;
+  dueDate: string;
+  notes: string;
+  status: EditingStatus;
+  createdAt: string;
+  updatedAt: string;
+}
+export interface EditingInput {
+  service: string; videoType: string; rawUrl: string; length: string;
+  script: string; style: string; dueDate: string; notes: string;
+}
+
+const toEditing = (id: string, d: Record<string, unknown>): EditingRequest => ({
+  id,
+  clientId: String(d.clientId ?? ""),
+  clientName: String(d.clientName ?? ""),
+  clientEmail: String(d.clientEmail ?? ""),
+  service: String(d.service ?? ""),
+  videoType: String(d.videoType ?? ""),
+  rawUrl: String(d.rawUrl ?? ""),
+  length: String(d.length ?? ""),
+  script: String(d.script ?? ""),
+  style: String(d.style ?? ""),
+  dueDate: String(d.dueDate ?? ""),
+  notes: String(d.notes ?? ""),
+  status: (["new", "in_progress", "ready"].includes(String(d.status))
+    ? d.status : "new") as EditingStatus,
+  createdAt: String(d.createdAt ?? ""),
+  updatedAt: String(d.updatedAt ?? ""),
+});
+
+export function watchEditingRequests(
+  userId: string,
+  cb: (requests: EditingRequest[]) => void
+): () => void {
+  return onSnapshot(
+    collection(db, "clients", userId, "media"),
+    (snap) => {
+      const list = snap.docs
+        .filter((d) => d.data().kind === "editing_request")
+        .map((d) => toEditing(d.id, d.data()));
+      list.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+      cb(list);
+    },
+    () => cb([])
+  );
+}
+
+export async function saveEditingRequest(
+  user: HubUser,
+  input: EditingInput
+): Promise<void> {
+  if (!input.service.trim()) throw new Error("اختار نوع الخدمة");
+  if (!input.videoType.trim()) throw new Error("اختار نوع الفيديو");
+  const rawUrl = input.rawUrl.trim();
+  if (rawUrl && !/^https?:\/\/\S+$/i.test(rawUrl))
+    throw new Error("رابط المادة الخام لازم يبدأ بـ https://");
+  try {
+    await setDoc(doc(collection(db, "clients", user.id, "media")), {
+      kind: "editing_request",
+      clientId: user.id,
+      clientName: user.name,
+      clientEmail: user.email,
+      service: input.service.trim().slice(0, 80),
+      videoType: input.videoType.trim().slice(0, 80),
+      rawUrl: rawUrl.slice(0, 1000),
+      length: input.length.trim().slice(0, 80),
+      script: input.script.trim().slice(0, 2000),
+      style: input.style.trim().slice(0, 200),
+      dueDate: input.dueDate.trim().slice(0, 40),
+      notes: input.notes.trim().slice(0, 1000),
+      status: "new",
+      createdAt: now(),
+      updatedAt: now(),
+      updatedAtServer: serverTimestamp(),
+    });
+  } catch (err) { throw authError(err); }
+}
+
+export async function deleteEditingRequest(userId: string, id: string): Promise<void> {
+  await deleteDoc(doc(db, "clients", userId, "media", id));
+}
+
+/** Admin: every client's editing requests, newest first. */
+export async function adminEditingRequests(): Promise<EditingRequest[]> {
+  const clients = await getDocs(collection(db, "clients"));
+  const all: EditingRequest[] = [];
+  for (const c of clients.docs) {
+    try {
+      const snap = await getDocs(collection(db, "clients", c.id, "media"));
+      for (const d of snap.docs) {
+        if (d.data().kind === "editing_request") all.push(toEditing(d.id, d.data()));
+      }
+    } catch { /* skip unreadable client */ }
+  }
+  all.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  return all;
+}
+
+export async function adminSetEditingStatus(
+  clientId: string, id: string, status: EditingStatus
+): Promise<void> {
+  await updateDoc(doc(db, "clients", clientId, "media", id), {
+    status, updatedAt: now(), updatedAtServer: serverTimestamp(),
+  });
+}
+
 // ---- Platform admin ----
 export interface AdminRow extends HubUser { accountCount: number }
 
@@ -478,7 +601,7 @@ export async function adminSetStatus(userId: string, status: "active" | "suspend
 }
 
 export async function adminDeleteUser(userId: string): Promise<void> {
-  for (const col of ["socialAccounts", "posts", "scheduledPosts", "adAccounts"]) {
+  for (const col of ["socialAccounts", "posts", "scheduledPosts", "adAccounts", "media"]) {
     const docs = await getDocs(collection(db, "clients", userId, col));
     await Promise.all(docs.docs.map((d) => deleteDoc(d.ref)));
   }

@@ -2,13 +2,22 @@ import { useEffect, useMemo, useState } from "react";
 import { PLATFORMS, SLOTS_PER_PLATFORM } from "./accountSlots";
 import type { Platform } from "./types";
 import {
-  adminDeleteUser, adminSetStatus, adminUsers, countVisit,
-  deleteAccount, deleteAdAccount, deleteOrder, login, logout, register,
-  saveAccount, saveAdAccount, saveOrder, saveTrends, subscribeAuth,
-  watchAccounts, watchAdAccounts, watchOrders, watchTrends,
-  type AdminRow, type ContentType, type HubAccount, type HubAdAccount, type HubOrder,
+  adminDeleteUser, adminEditingRequests, adminSetEditingStatus,
+  adminSetStatus, adminUsers, countVisit,
+  deleteAccount, deleteAdAccount, deleteEditingRequest, deleteOrder,
+  login, logout, register,
+  saveAccount, saveAdAccount, saveEditingRequest, saveOrder, saveTrends,
+  subscribeAuth,
+  watchAccounts, watchAdAccounts, watchEditingRequests, watchOrders, watchTrends,
+  type AdminRow, type ContentType, type EditingInput, type EditingRequest,
+  type EditingStatus, type HubAccount, type HubAdAccount, type HubOrder,
   type HubUser, type OrderInput, type OrderMode,
 } from "./store";
+import {
+  CAPCUT_LINKS, CAPCUT_SERVICES, CAPCUT_STEPS, FORMAT_ICON, FORMAT_LABEL,
+  PLATFORM_SIZES, SHOOTING_CHECKLIST, TREND_LIBRARY,
+  type TrendFormat, type TrendIdea,
+} from "./services";
 import {
   DEFAULT_TRENDS, TREND_CATEGORY_ICON, TREND_CATEGORY_LABEL,
   type TrendCategory, type TrendItem,
@@ -138,7 +147,7 @@ export default function App() {
   const [orders, setOrders] = useState<HubOrder[]>([]);
   const [adAccounts, setAdAccounts] = useState<HubAdAccount[]>([]);
   const [trends, setTrends] = useState<TrendItem[]>(DEFAULT_TRENDS);
-  const [tab, setTab] = useState<"accounts" | "orders" | "ads" | "settings" | "assistant">("accounts");
+  const [tab, setTab] = useState<"accounts" | "orders" | "ads" | "settings" | "assistant" | "trends" | "montage" | "capcut">("accounts");
   const [showAdmin, setShowAdmin] = useState(false);
   const [toast, setToast] = useState("");
   const [query, setQuery] = useState("");
@@ -147,6 +156,8 @@ export default function App() {
   const [adding, setAdding] = useState(false);
   const [menuFor, setMenuFor] = useState<string | null>(null);
   const [scheduleDraft, setScheduleDraft] = useState<{ text: string; key: number } | null>(null);
+  const [assistantDraft, setAssistantDraft] = useState<{ topic: string; key: number } | null>(null);
+  const [editingRequests, setEditingRequests] = useState<EditingRequest[]>([]);
 
   useEffect(() => { countVisit().then(setVisits).catch(() => {}); }, []);
   useEffect(() => {
@@ -155,12 +166,13 @@ export default function App() {
     return () => { unsub(); clearTimeout(t); };
   }, []);
   useEffect(() => {
-    if (!user) { setAccounts([]); setOrders([]); setAdAccounts([]); return; }
+    if (!user) { setAccounts([]); setOrders([]); setAdAccounts([]); setEditingRequests([]); return; }
     const unsubs = [
       watchAccounts(user.id, setAccounts),
       watchOrders(user.id, setOrders),
       watchAdAccounts(user.id, setAdAccounts),
       watchTrends(setTrends),
+      watchEditingRequests(user.id, setEditingRequests),
     ];
     return () => unsubs.forEach((u) => u());
   }, [user]);
@@ -229,6 +241,25 @@ export default function App() {
             <span className="stat-icon gold" aria-hidden="true">🛡️</span>
             <strong>100%</strong><small>خصوصية تامة</small>
           </div>
+        </section>
+
+        <div className="section-head">
+          <h2>خدمات المحتوى</h2>
+          <span className="section-note">تريندات ومونتاج وكاب كات</span>
+        </div>
+        <section className="service-grid" aria-label="خدمات المحتوى">
+          <button type="button" className="service-card fire" onClick={() => setTab("trends")}>
+            <span aria-hidden="true">🔥</span><b>التريندات</b>
+            <small>{TREND_LIBRARY.length} فكرة مصنفة جاهزة للتنفيذ</small>
+          </button>
+          <button type="button" className="service-card cut" onClick={() => setTab("montage")}>
+            <span aria-hidden="true">🎞️</span><b>المونتاج</b>
+            <small>اطلب مونتاج فيديو وتابع حالة طلبك</small>
+          </button>
+          <button type="button" className="service-card cap" onClick={() => setTab("capcut")}>
+            <span aria-hidden="true">✂️</span><b>خدمات كاب كات</b>
+            <small>قوالب وخدمات CapCut بهوية مشروعك</small>
+          </button>
         </section>
 
         <div className="search-row">
@@ -393,12 +424,56 @@ export default function App() {
 
       {tab === "assistant" && (
         <AssistantPanel
+          key={assistantDraft?.key ?? 0}
+          initialTopic={assistantDraft?.topic ?? ""}
           flash={flash}
           onSchedule={(text) => {
             setScheduleDraft({ text, key: Date.now() });
             setTab("orders");
             flash("اتنقل المنشور لقسم الجدولة 📅");
           }}
+        />
+      )}
+
+      {tab === "trends" && (
+        <TrendsPanel
+          trends={trends}
+          onSchedule={(text) => {
+            setScheduleDraft({ text, key: Date.now() });
+            setTab("orders");
+            flash("اتنقل الترند لقسم الجدولة 📅");
+          }}
+          onAssistant={(topic) => {
+            setAssistantDraft({ topic, key: Date.now() });
+            setTab("assistant");
+            flash("اتنقل الترند للمساعد 🤖");
+          }}
+          onMontage={() => setTab("montage")}
+        />
+      )}
+
+      {tab === "montage" && (
+        <MontagePanel
+          requests={editingRequests}
+          flash={flash}
+          onSave={async (input) => {
+            await saveEditingRequest(user, input);
+            flash("وصل طلب المونتاج ✅");
+          }}
+          onDelete={async (id) => { await deleteEditingRequest(user.id, id); flash("اتحذف الطلب"); }}
+          onCapCut={() => setTab("capcut")}
+        />
+      )}
+
+      {tab === "capcut" && (
+        <CapCutPanel
+          requests={editingRequests}
+          flash={flash}
+          onSave={async (input) => {
+            await saveEditingRequest(user, input);
+            flash("وصل طلب كاب كات ✅");
+          }}
+          onDelete={async (id) => { await deleteEditingRequest(user.id, id); flash("اتحذف الطلب"); }}
         />
       )}
 
@@ -417,6 +492,15 @@ export default function App() {
           <div className="settings-btns">
             <button type="button" className="mini" onClick={() => setTab("ads")}>
               📣 إعلانات TikTok Ads
+            </button>
+            <button type="button" className="mini" onClick={() => setTab("trends")}>
+              🔥 التريندات
+            </button>
+            <button type="button" className="mini" onClick={() => setTab("montage")}>
+              🎞️ المونتاج
+            </button>
+            <button type="button" className="mini" onClick={() => setTab("capcut")}>
+              ✂️ خدمات كاب كات
             </button>
             {user.role === "admin" && (
               <button type="button" className="mini" onClick={() => setShowAdmin(!showAdmin)}>
@@ -715,6 +799,7 @@ function AdminPanel({ me, flash, trends, onSaveTrends }: {
         ))}
       </div>
       <p className="hint">العملاء وحساباتهم محفوظة سحابيًا في Firebase.</p>
+      <AdminEditingRequests flash={flash} />
       <TrendsEditor trends={trends} onSave={onSaveTrends} />
     </section>
   );
@@ -1113,14 +1198,15 @@ function AdsPanel({ adAccounts, onSave, onDelete }: {
   );
 }
 
-function AssistantPanel({ flash, onSchedule }: {
+function AssistantPanel({ flash, onSchedule, initialTopic = "" }: {
   flash: (m: string) => void;
   onSchedule: (text: string) => void;
+  initialTopic?: string;
 }) {
   const [field, setField] = useState<AssistantField>("restaurants");
   const [goal, setGoal] = useState<AssistantGoal>("sell");
   const [platform, setPlatform] = useState<Platform>("instagram");
-  const [topic, setTopic] = useState("");
+  const [topic, setTopic] = useState(initialTopic);
   const [result, setResult] = useState<ReturnType<typeof generateAssistant> | null>(null);
 
   const copy = async (text: string) => {
@@ -1239,5 +1325,393 @@ function AssistantPanel({ flash, onSchedule }: {
         ))}
       </div>
     </section>
+  );
+}
+
+// ===== التريندات / المونتاج / كاب كات =====
+
+const editingStatusLabel: Record<EditingStatus, string> = {
+  new: "جديد — وصلنا طلبك",
+  in_progress: "قيد التنفيذ 🎞️",
+  ready: "جاهز ✅",
+};
+
+function TrendsPanel({ trends, onSchedule, onAssistant, onMontage }: {
+  trends: TrendItem[];
+  onSchedule: (text: string) => void;
+  onAssistant: (topic: string) => void;
+  onMontage: () => void;
+}) {
+  const [q, setQ] = useState("");
+  const [field, setField] = useState<AssistantField | "all">("all");
+  const [format, setFormat] = useState<TrendFormat | "all">("all");
+  const [platform, setPlatform] = useState<Platform | "all">("all");
+  const list = TREND_LIBRARY.filter((t) =>
+    (field === "all" || t.field === field) &&
+    (format === "all" || t.format === format) &&
+    (platform === "all" || t.platform === platform) &&
+    (!q.trim() || t.title.includes(q.trim()) || t.idea.includes(q.trim())));
+  const useText = (t: TrendIdea) =>
+    `ترند: ${t.title}\n${t.idea}\nالصيغة: ${FORMAT_LABEL[t.format]} — المنصة: ${meta[t.platform].ar}`;
+  return (
+    <section className="panel" aria-label="التريندات">
+      <h2>🔥 التريندات</h2>
+      <p className="hint top-hint">
+        مكتبة ترندات جاهزة مكتوبة بعناية ({TREND_LIBRARY.length} فكرة) مصنفة حسب مجالك
+        وصيغة المحتوى والمنصة — مش بث لحظي من المنصات، وقائمتها القصيرة
+        تحت بتتحدث من لوحة التحكم. دوس «استخدم الترند» وينتقل جاهزًا للجدولة.
+      </p>
+      <div className="form">
+        <input value={q} onChange={(e) => setQ(e.target.value)}
+          placeholder="ابحث في التريندات..." aria-label="ابحث في التريندات" />
+        <span className="field-label">مجالك</span>
+        <div className="filter-chips">
+          <button type="button" className={field === "all" ? "fchip active" : "fchip"}
+            onClick={() => setField("all")}>كل المجالات</button>
+          {(Object.keys(FIELD_LABEL) as AssistantField[]).map((f) => (
+            <button key={f} type="button" className={field === f ? "fchip active" : "fchip"}
+              onClick={() => setField(field === f ? "all" : f)}>{FIELD_LABEL[f]}</button>
+          ))}
+        </div>
+        <span className="field-label">الصيغة</span>
+        <div className="filter-chips">
+          <button type="button" className={format === "all" ? "fchip active" : "fchip"}
+            onClick={() => setFormat("all")}>كل الصيغ</button>
+          {(Object.keys(FORMAT_LABEL) as TrendFormat[]).map((f) => (
+            <button key={f} type="button" className={format === f ? "fchip active" : "fchip"}
+              onClick={() => setFormat(format === f ? "all" : f)}>
+              {FORMAT_ICON[f]} {FORMAT_LABEL[f]}
+            </button>
+          ))}
+        </div>
+        <span className="field-label">المنصة</span>
+        <div className="filter-chips">
+          <button type="button" className={platform === "all" ? "fchip active" : "fchip"}
+            onClick={() => setPlatform("all")}>كل المنصات</button>
+          {PLATFORMS.map((pl) => (
+            <button key={pl} type="button" className={platform === pl ? "fchip active" : "fchip"}
+              onClick={() => setPlatform(platform === pl ? "all" : pl)}>{meta[pl].ar}</button>
+          ))}
+        </div>
+      </div>
+      <h3 className="list-title">أفكار جاهزة للتنفيذ ({list.length})</h3>
+      {list.length === 0 && <p className="hint">مفيش ترندات مطابقة — غيّر الفلاتر أو كلمة البحث.</p>}
+      <div className="slots">
+        {list.map((t) => (
+          <div className="slot filled caption-card" key={`${t.field}:${t.title}`}>
+            <span className="slot-info">
+              <b className="slot-name">🔥 {t.title}</b>
+              <span className="caption-text">{t.idea}</span>
+              <small>{FIELD_LABEL[t.field]} — {FORMAT_ICON[t.format]} {FORMAT_LABEL[t.format]} — {meta[t.platform].ar}</small>
+            </span>
+            <span className="row-btns">
+              <button type="button" className="mini open"
+                onClick={() => onSchedule(useText(t))}>📅 استخدم الترند</button>
+              <button type="button" className="mini"
+                onClick={() => onAssistant(t.title)}>🤖 للمساعد</button>
+              <button type="button" className="mini" onClick={onMontage}>🎞️ اطلب مونتاجه</button>
+            </span>
+          </div>
+        ))}
+      </div>
+      <h3 className="list-title">📌 قائمة التريندات السريعة (تتحدث من لوحة التحكم)</h3>
+      <div className="trend-chips">
+        {trends.map((t) => (
+          <button key={`${t.category}:${t.label}`} type="button" className="trend-chip"
+            onClick={() => onSchedule(t.label)}>
+            {TREND_CATEGORY_ICON[t.category]} {t.label}
+          </button>
+        ))}
+      </div>
+      <p className="hint">دوس على أي ترند سريع عشان ينتقل لقسم الجدولة جاهزًا.</p>
+    </section>
+  );
+}
+
+const VIDEO_TYPES = ["ريلز", "تيك توك", "إعلان", "منيو", "منتج", "ستوري", "يوتيوب"];
+const EDITING_STYLES = ["سريع على الإيقاع", "سينمائي هادئ", "كوميدي خفيف", "فخم وراقي", "تعليمي واضح", "حسب ما تراه مناسبًا"];
+
+function EditingForm({ presetService, onSave }: {
+  presetService: string;
+  onSave: (input: EditingInput) => Promise<void>;
+}) {
+  const [service, setService] = useState(presetService);
+  const [videoType, setVideoType] = useState(VIDEO_TYPES[0]);
+  const [rawUrl, setRawUrl] = useState("");
+  const [length, setLength] = useState("");
+  const [script, setScript] = useState("");
+  const [style, setStyle] = useState(EDITING_STYLES[0]);
+  const [dueDate, setDueDate] = useState("");
+  const [notes, setNotes] = useState("");
+  const [error, setError] = useState("");
+  const [saving, setSaving] = useState(false);
+  const save = async () => {
+    if (saving) return;
+    setSaving(true); setError("");
+    try {
+      await onSave({ service, videoType, rawUrl, length, script, style, dueDate, notes });
+      setRawUrl(""); setLength(""); setScript(""); setDueDate(""); setNotes("");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "حصلت مشكلة، جرّب تاني");
+    } finally { setSaving(false); }
+  };
+  return (
+    <div className="form">
+      <span className="field-label">نوع الخدمة</span>
+      <div className="filter-chips">
+        {["مونتاج", "مونتاج كاب كات", "قالب مخصص"].map((sv) => (
+          <button key={sv} type="button" className={service === sv ? "fchip active" : "fchip"}
+            onClick={() => setService(sv)}>{sv}</button>
+        ))}
+      </div>
+      <span className="field-label">نوع الفيديو</span>
+      <div className="filter-chips">
+        {VIDEO_TYPES.map((v) => (
+          <button key={v} type="button" className={videoType === v ? "fchip active" : "fchip"}
+            onClick={() => setVideoType(v)}>{v}</button>
+        ))}
+      </div>
+      <input value={rawUrl} onChange={(e) => setRawUrl(e.target.value)} dir="ltr"
+        style={{ textAlign: "right" }} inputMode="url" maxLength={1000}
+        placeholder="رابط المادة الخام (درايف / وي ترانسفير / أي رابط) — اختياري دلوقتي" />
+      <input value={length} onChange={(e) => setLength(e.target.value)} maxLength={80}
+        placeholder="الطول المطلوب (مثال: ٣٠ ثانية)" />
+      <textarea value={script} onChange={(e) => setScript(e.target.value)} rows={3} maxLength={2000}
+        placeholder="النص أو التعليق اللي يظهر في الفيديو (أسماء منتجات، أسعار، عرض...)" />
+      <span className="field-label">الأسلوب</span>
+      <div className="filter-chips">
+        {EDITING_STYLES.map((st) => (
+          <button key={st} type="button" className={style === st ? "fchip active" : "fchip"}
+            onClick={() => setStyle(st)}>{st}</button>
+        ))}
+      </div>
+      <label className="field-label">الموعد المطلوب
+        <input type="date" value={dueDate} onChange={(e) => setDueDate(e.target.value)} />
+      </label>
+      <textarea value={notes} onChange={(e) => setNotes(e.target.value)} rows={2} maxLength={1000}
+        placeholder="ملحوظات إضافية (ألوان الهوية، شعار، موسيقى معينة...)" />
+      {error && <p className="error">{error}</p>}
+      <button type="button" className="primary" onClick={save} disabled={saving}>
+        {saving ? "بيتبعت…" : "إرسال الطلب ✅"}
+      </button>
+      <p className="hint top-hint">
+        السعر حسب الطلب ويُتفق عليه معك قبل التنفيذ — مفيش دفع داخل النظام دلوقتي.
+      </p>
+    </div>
+  );
+}
+
+function MyEditingRequests({ requests, onDelete }: {
+  requests: EditingRequest[];
+  onDelete: (id: string) => Promise<void>;
+}) {
+  return (<>
+    <h3 className="list-title">طلباتي ({requests.length})</h3>
+    {requests.length === 0 && (
+      <p className="hint">لسه مفيش طلبات — املأ النموذج فوق وابعت أول طلب.</p>
+    )}
+    <div className="slots">
+      {requests.map((r) => (
+        <div className="slot filled" key={r.id}>
+          <span className="slot-info">
+            <b className="slot-name">{r.service} — {r.videoType}</b>
+            <small>
+              {r.length && `الطول: ${r.length} — `}الأسلوب: {r.style}
+              {r.dueDate && ` — الموعد المطلوب: ${r.dueDate}`}
+            </small>
+            {r.script && <small>{r.script}</small>}
+            {r.rawUrl && (
+              <a className="mini open" href={r.rawUrl} target="_blank" rel="noreferrer">
+                رابط المادة الخام ↗
+              </a>
+            )}
+          </span>
+          <span className={r.status === "ready" ? "badge" : "badge warn"}>
+            {editingStatusLabel[r.status]}
+          </span>
+          <span className="row-btns">
+            <button type="button" className="mini danger"
+              onClick={() => { if (confirm("حذف الطلب ده؟")) onDelete(r.id).catch(() => {}); }}>
+              حذف
+            </button>
+          </span>
+        </div>
+      ))}
+    </div>
+  </>);
+}
+
+function MontagePanel({ requests, flash, onSave, onDelete, onCapCut }: {
+  requests: EditingRequest[];
+  flash: (m: string) => void;
+  onSave: (input: EditingInput) => Promise<void>;
+  onDelete: (id: string) => Promise<void>;
+  onCapCut: () => void;
+}) {
+  const [checked, setChecked] = useState<boolean[]>(() => SHOOTING_CHECKLIST.map(() => false));
+  const done = checked.filter(Boolean).length;
+  return (
+    <section className="panel" aria-label="المونتاج">
+      <h2>🎞️ المونتاج</h2>
+      <p className="hint top-hint">
+        اطلب مونتاج فيديو (ريلز / تيك توك / إعلان / منيو / منتج) من فريق
+        SHAHINO AI: ابعت رابط المادة الخام ومواصفاتك، وتابع حالة طلبك هنا
+        (جديد / قيد التنفيذ / جاهز). السعر حسب الطلب ويُتفق عليه قبل التنفيذ.
+      </p>
+      <EditingForm presetService="مونتاج" onSave={onSave} />
+      <MyEditingRequests requests={requests} onDelete={onDelete} />
+
+      <h3 className="list-title">📐 مقاسات المنصات (أداة سريعة)</h3>
+      <div className="slots">
+        {PLATFORM_SIZES.map((s) => (
+          <div className="slot filled" key={s.name}>
+            <span className="slot-info">
+              <b className="slot-name">{s.name}</b>
+              <small>{s.use}</small>
+            </span>
+            <span className="badge warn" dir="ltr">{s.ratio} — {s.px}</span>
+            <button type="button" className="mini"
+              onClick={() => {
+                navigator.clipboard?.writeText(`${s.px} (${s.ratio})`)
+                  .then(() => flash("اتنسخ المقاس ✅"))
+                  .catch(() => flash("انسخه يدويًا من النص الظاهر"));
+              }}>نسخ</button>
+          </div>
+        ))}
+      </div>
+
+      <h3 className="list-title">🎥 قائمة تجهيز التصوير ({done}/{SHOOTING_CHECKLIST.length})</h3>
+      <div className="slots">
+        {SHOOTING_CHECKLIST.map((item, i) => (
+          <button key={item} type="button" className="slot empty"
+            aria-pressed={checked[i]}
+            onClick={() => setChecked(checked.map((c, j) => (j === i ? !c : c)))}>
+            <span>{checked[i] ? "✅" : "⬜"} {item}</span>
+          </button>
+        ))}
+      </div>
+      <p className="hint">
+        دي أدوات تجهيز محلية داخل جهازك — تحرير الفيديو نفسه بيتم عندنا
+        بطلب المونتاج فوق، أو بنفسك من قسم{" "}
+        <button type="button" className="linkbtn" onClick={onCapCut}>خدمات كاب كات ✂️</button>
+      </p>
+    </section>
+  );
+}
+
+function CapCutPanel({ requests, flash, onSave, onDelete }: {
+  requests: EditingRequest[];
+  flash: (m: string) => void;
+  onSave: (input: EditingInput) => Promise<void>;
+  onDelete: (id: string) => Promise<void>;
+}) {
+  const [preset, setPreset] = useState("مونتاج كاب كات");
+  const [formKey, setFormKey] = useState(0);
+  return (
+    <section className="panel" aria-label="خدمات كاب كات">
+      <h2>✂️ خدمات كاب كات CapCut</h2>
+      <p className="hint top-hint">
+        خدمات وقوالب CapCut بهوية مشروعك ينفذها فريق SHAHINO AI، وخطوات
+        استخدام القوالب بنفسك على الموبايل. مفيش ربط رسمي بين النظام
+        وCapCut — التنفيذ بيتم بطلبك من النموذج تحت، والسعر حسب الطلب.
+      </p>
+      <div className="slots">
+        {CAPCUT_SERVICES.map((sv) => (
+          <div className="slot filled caption-card" key={sv.title}>
+            <span className="slot-info">
+              <b className="slot-name">✂️ {sv.title}</b>
+              <span className="caption-text">{sv.desc}</span>
+            </span>
+            <button type="button" className="mini open" onClick={() => {
+              setPreset(sv.kind); setFormKey(Date.now());
+              document.getElementById("capcut-form")?.scrollIntoView({ behavior: "smooth" });
+              flash("اخترنا الخدمة في النموذج تحت ✂️");
+            }}>اطلب الخدمة</button>
+          </div>
+        ))}
+      </div>
+
+      <h3 className="list-title">📱 خطوات استخدام قالب كاب كات على الموبايل</h3>
+      <div className="slots">
+        {CAPCUT_STEPS.map((step, i) => (
+          <div className="slot filled" key={step}>
+            <span className="slot-info">
+              <b className="slot-name">{i + 1}. {step}</b>
+            </span>
+          </div>
+        ))}
+      </div>
+      <div className="settings-btns">
+        {CAPCUT_LINKS.map((l) => (
+          <a key={l.url} className="mini open" href={l.url} target="_blank" rel="noreferrer">
+            {l.label} ↗
+          </a>
+        ))}
+      </div>
+      <p className="hint">
+        الروابط دي صفحات CapCut الرسمية نفسها — القوالب الجاهزة هناك وفي
+        تبويب القوالب داخل التطبيق، واحنا ننفذ لك أي قالب بهويتك بطلب تحت.
+      </p>
+
+      <h3 className="list-title" id="capcut-form">✂️ اطلب قالب أو مونتاج بكاب كات</h3>
+      <EditingForm key={formKey} presetService={preset} onSave={onSave} />
+      <MyEditingRequests requests={requests} onDelete={onDelete} />
+    </section>
+  );
+}
+
+function AdminEditingRequests({ flash }: { flash: (m: string) => void }) {
+  const [rows, setRows] = useState<EditingRequest[]>([]);
+  const [loading, setLoading] = useState(true);
+  const bump = () => {
+    adminEditingRequests()
+      .then((r) => { setRows(r); setLoading(false); })
+      .catch(() => setLoading(false));
+  };
+  useEffect(bump, []);
+  const setStatus = async (r: EditingRequest, status: EditingStatus) => {
+    await adminSetEditingStatus(r.clientId, r.id, status).catch(() => {});
+    bump(); flash(`بقى الطلب: ${editingStatusLabel[status]}`);
+  };
+  return (
+    <div className="trends-editor">
+      <h3 className="list-title">🎞️ طلبات المونتاج وكاب كات ({rows.length})</h3>
+      {loading && <p className="hint">بيتحمّل الطلبات…</p>}
+      {!loading && rows.length === 0 && <p className="hint">لسه مفيش طلبات مونتاج.</p>}
+      <div className="slots">
+        {rows.map((r) => (
+          <div className="slot filled" key={`${r.clientId}:${r.id}`}>
+            <span className="slot-info">
+              <b className="slot-name">{r.service} — {r.videoType} — {r.clientName}</b>
+              <small dir="ltr">{r.clientEmail}</small>
+              <small>
+                {r.length && `الطول: ${r.length} — `}الأسلوب: {r.style}
+                {r.dueDate && ` — الموعد: ${r.dueDate}`}
+              </small>
+              {r.script && <small>النص: {r.script}</small>}
+              {r.notes && <small>ملحوظات: {r.notes}</small>}
+              {r.rawUrl && (
+                <a className="mini open" href={r.rawUrl} target="_blank" rel="noreferrer">
+                  المادة الخام ↗
+                </a>
+              )}
+            </span>
+            <span className={r.status === "ready" ? "badge" : "badge warn"}>
+              {editingStatusLabel[r.status]}
+            </span>
+            <span className="row-btns">
+              {(Object.keys(editingStatusLabel) as EditingStatus[])
+                .filter((st) => st !== r.status)
+                .map((st) => (
+                  <button key={st} type="button" className="mini"
+                    onClick={() => setStatus(r, st)}>
+                    {st === "new" ? "جديد" : st === "in_progress" ? "قيد التنفيذ" : "جاهز ✅"}
+                  </button>
+                ))}
+            </span>
+          </div>
+        ))}
+      </div>
+    </div>
   );
 }

@@ -292,3 +292,19 @@ body{margin:0;min-width:320px;color:#fff;font-family:'Cairo',system-ui,sans-seri
 .schedule-empty{margin-bottom:16px}
 .bottom-nav{grid-template-columns:1fr 1fr 72px 1fr 1fr 1fr;width:min(680px,calc(100% - 18px))}
 @media(max-width:420px){.nav-item small{font-size:11.5px}.nav-item span{font-size:20px}}
+/* ===== Content services (trends / montage / capcut) ===== */
+.service-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:11px;margin-bottom:16px}
+.service-card{border-radius:20px;padding:17px 8px 14px;cursor:pointer;color:#fff;font-family:inherit;
+  display:flex;flex-direction:column;align-items:center;gap:4px;text-align:center;
+  background:linear-gradient(160deg,rgba(99,102,241,.22),rgba(10,13,40,.78));
+  border:1.6px solid rgba(129,140,248,.55);backdrop-filter:blur(10px)}
+.service-card span{font-size:31px;line-height:1.2}
+.service-card b{font-size:16.5px;font-weight:900}
+.service-card small{color:#b9bce4;font-size:12.5px;font-weight:700;line-height:1.7}
+.service-card.fire{border-color:rgba(245,158,11,.75);box-shadow:0 0 20px rgba(245,158,11,.38)}
+.service-card.cut{border-color:rgba(34,211,238,.7);box-shadow:0 0 20px rgba(34,211,238,.34)}
+.service-card.cap{border-color:rgba(236,72,153,.7);box-shadow:0 0 20px rgba(236,72,153,.34)}
+.service-card:active{transform:scale(.97)}
+.form label.field-label{display:grid;gap:7px}
+.form input[type="date"]{color-scheme:dark}
+@media(max-width:420px){.service-card b{font-size:14.5px}.service-card span{font-size:26px}}
